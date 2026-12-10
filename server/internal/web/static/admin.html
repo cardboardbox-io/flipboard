@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FlipOff Server</title>
+  <link rel="stylesheet" href="/static/board.css">
+  <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+  <header class="top">
+    <div class="logo">FlipOff.</div>
+    <div class="server-name" id="server-name"></div>
+    <div class="spacer"></div>
+    <span class="pill" id="conn">Connecting…</span>
+    <a class="btn ghost" href="/display" target="_blank" rel="noopener">Open web display ↗</a>
+  </header>
+
+  <main>
+    <section class="card now">
+      <div class="preview-wrap"><div id="preview"></div></div>
+      <div class="controls">
+        <button class="btn" id="prev" title="Previous">◀︎ Prev</button>
+        <button class="btn primary" id="pause">Pause</button>
+        <button class="btn" id="next" title="Next">Next ▶︎</button>
+        <span class="label" id="label"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Show now</h2>
+      <p class="muted">Interrupts the playlist on every TV, then goes back to it.</p>
+      <div class="row">
+        <textarea id="now-text" rows="3" placeholder="DINNER IS READY"></textarea>
+        <div class="col">
+          <label>For <input type="number" id="now-seconds" min="1" max="86400" value="30"> s</label>
+          <button class="btn primary" id="now-send">Send to board</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Playlist</h2>
+        <span class="muted" id="dirty"></span>
+        <div class="spacer"></div>
+        <button class="btn" id="add">+ Add message</button>
+        <button class="btn primary" id="save" disabled>Save playlist</button>
+      </div>
+      <p class="muted">Line breaks are kept and long lines wrap. Live tokens: <code>{TIME}</code> <code>{TIME24}</code> <code>{DATE}</code> <code>{DAY}</code> <code>{YEAR}</code>. Hold is how long a message stays after it settles (blank = default).</p>
+      <ol id="messages"></ol>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Settings</h2>
+        <div class="spacer"></div>
+        <button class="btn primary" id="save-settings">Save settings</button>
+      </div>
+      <form id="settings" class="grid-form" onsubmit="return false">
+        <label>Server name <input name="name" maxlength="63"></label>
+        <label>Columns <input name="cols" type="number" min="4" max="60"></label>
+        <label>Rows <input name="rows" type="number" min="1" max="20"></label>
+        <label>Default hold (s) <input name="defaultHold" type="number" min="1" max="86400"></label>
+        <label class="check"><input name="shuffle" type="checkbox"> Shuffle</label>
+        <label class="wide">Scramble colors <input name="scrambleColors" placeholder="#00AAFF, #00FFCC, …"></label>
+        <label class="wide">Accent colors <input name="accentColors" placeholder="#00FF7F, #FF4D00, …"></label>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Connected displays</h2>
+      <table class="clients"><thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Latency</th><th>Since</th></tr></thead><tbody id="clients"></tbody></table>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+  <script type="module" src="/static/admin.js"></script>
+</body>
+</html>

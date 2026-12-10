@@ -1,0 +1,266 @@
+import { FlipBoard, FlipConnection } from '/static/board.js';
+
+const $ = (id) => document.getElementById(id);
+const board = new FlipBoard($('preview'));
+let state = null;          // last /api/state
+let messages = [];          // working copy of the playlist
+let dirty = false;
+let currentId = '';
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function toast(msg, error = false) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'show' + (error ? ' error' : '');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.className = ''), 2500);
+}
+
+// --- live board -----------------------------------------------------------
+
+const conn = new FlipConnection({
+  role: 'admin',
+  name: 'Admin page',
+  onWelcome: (m) => { board.resetSeq(); $('server-name').textContent = m.server.name; },
+  onShow: (ev) => {
+    board.offset = conn.offset;
+    board.show(ev);
+    // Update the label when the flaps start moving, not when the event lands.
+    setTimeout(() => { setStatus(ev); currentId = ev.messageId || ''; markCurrent(); }, Math.max(0, ev.showAt - board.serverNow()));
+  },
+  onStatus: setStatus,
+  onConnection: (up) => {
+    $('conn').textContent = up ? 'Connected' : 'Reconnecting…';
+    $('conn').className = 'pill ' + (up ? 'ok' : 'bad');
+  },
+});
+
+function setStatus(s) {
+  $('label').textContent = s.label;
+  $('pause').textContent = s.paused ? 'Play' : 'Pause';
+}
+
+$('prev').onclick = () => conn.command('prev');
+$('next').onclick = () => conn.command('next');
+$('pause').onclick = () => conn.command('toggle');
+
+$('now-send').onclick = async () => {
+  const text = $('now-text').value;
+  if (!text.trim()) return;
+  try {
+    await api('POST', '/api/show', { text, seconds: Number($('now-seconds').value) || 30 });
+    toast('Sent to board');
+  } catch (e) { toast(e.message, true); }
+};
+
+// --- playlist -------------------------------------------------------------
+
+function setDirty(d) {
+  dirty = d;
+  $('save').disabled = !d;
+  $('dirty').textContent = d ? 'Unsaved changes' : '';
+}
+
+function markCurrent() {
+  for (const li of $('messages').children) li.classList.toggle('current', li.dataset.id === currentId);
+}
+
+function renderMessages() {
+  const ol = $('messages');
+  ol.textContent = '';
+  messages.forEach((m, idx) => ol.appendChild(messageItem(m, idx)));
+  markCurrent();
+}
+
+function messageItem(m, idx) {
+  const li = document.createElement('li');
+  li.className = 'msg' + (m.enabled ? '' : ' disabled');
+  li.dataset.id = m.id || '';
+
+  const num = document.createElement('div');
+  num.className = 'num';
+
+  const body = document.createElement('div');
+  body.className = 'body';
+  const ta = document.createElement('textarea');
+  ta.rows = Math.max(2, Math.min(6, m.text.split('\n').length));
+  ta.value = m.text;
+  const mini = document.createElement('div');
+  mini.className = 'mini';
+  const warn = document.createElement('div');
+  warn.className = 'warn';
+  const refresh = debounce(() => preview(m, mini, warn), 200);
+  ta.oninput = () => { m.text = ta.value; setDirty(true); refresh(); };
+
+  const opts = document.createElement('div');
+  opts.className = 'opts';
+  const enabled = checkbox(m.enabled, (v) => { m.enabled = v; li.classList.toggle('disabled', !v); });
+  const hold = document.createElement('input');
+  hold.type = 'number'; hold.min = 0; hold.max = 86400;
+  hold.placeholder = String(state?.settings.defaultHold ?? '');
+  hold.value = m.hold || '';
+  hold.oninput = () => { m.hold = Number(hold.value) || 0; setDirty(true); };
+  const align = document.createElement('select');
+  for (const a of ['center', 'left', 'right']) align.add(new Option(a, a, false, m.align === a));
+  align.onchange = () => { m.align = align.value; setDirty(true); refresh(); };
+  opts.append(labelled(enabled, 'Enabled'), labelled(hold, 'Hold (s)'), labelled(align, 'Align'));
+
+  body.append(ta, mini, warn, opts);
+
+  const side = document.createElement('div');
+  side.className = 'side';
+  side.append(
+    button('↑', () => move(idx, -1), idx === 0),
+    button('↓', () => move(idx, +1), idx === messages.length - 1),
+    button('Show', () => showOne(m)),
+    button('Delete', () => { messages.splice(idx, 1); setDirty(true); renderMessages(); }, false, 'danger'),
+  );
+
+  li.append(num, body, side);
+  preview(m, mini, warn);
+  return li;
+}
+
+function checkbox(v, on) {
+  const c = document.createElement('input');
+  c.type = 'checkbox'; c.checked = v;
+  c.onchange = () => { on(c.checked); setDirty(true); };
+  return c;
+}
+function labelled(el, text) {
+  const l = document.createElement('label');
+  l.append(text + ' ', el);
+  return l;
+}
+function button(text, onclick, disabled = false, extra = '') {
+  const b = document.createElement('button');
+  b.className = 'btn small ' + extra;
+  b.textContent = text;
+  b.disabled = disabled;
+  b.onclick = onclick;
+  return b;
+}
+function move(i, d) {
+  [messages[i], messages[i + d]] = [messages[i + d], messages[i]];
+  setDirty(true);
+  renderMessages();
+}
+async function showOne(m) {
+  try { await api('POST', '/api/show', { text: m.text, align: m.align, seconds: m.hold || state.settings.defaultHold }); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function preview(m, mini, warn) {
+  try {
+    const r = await api('POST', '/api/preview', { text: m.text, align: m.align });
+    mini.textContent = '';
+    mini.style.gridTemplateColumns = `repeat(${r.lines[0]?.length || 1}, 11px)`;
+    for (const line of r.lines) for (const ch of line) {
+      const s = document.createElement('span');
+      s.textContent = ch === ' ' ? '' : ch;
+      mini.appendChild(s);
+    }
+    warn.textContent = r.fits ? '' : "Doesn't fit: some text will be cut off.";
+  } catch { /* ignore */ }
+}
+
+$('add').onclick = () => {
+  messages.push({ id: '', text: '', hold: 0, enabled: true, align: 'center' });
+  setDirty(true);
+  renderMessages();
+  $('messages').lastElementChild.querySelector('textarea').focus();
+};
+
+$('save').onclick = async () => {
+  try {
+    messages = await api('PUT', '/api/messages', messages);
+    setDirty(false);
+    renderMessages();
+    toast('Playlist saved');
+  } catch (e) { toast(e.message, true); }
+};
+
+// --- settings -------------------------------------------------------------
+
+function fillSettings(s) {
+  const f = $('settings');
+  f.name.value = s.name;
+  f.cols.value = s.cols;
+  f.rows.value = s.rows;
+  f.defaultHold.value = s.defaultHold;
+  f.shuffle.checked = s.shuffle;
+  f.scrambleColors.value = s.scrambleColors.join(', ');
+  f.accentColors.value = s.accentColors.join(', ');
+}
+
+$('save-settings').onclick = async () => {
+  const f = $('settings');
+  const list = (v) => v.split(/[\s,]+/).filter(Boolean);
+  try {
+    const s = await api('PUT', '/api/settings', {
+      name: f.name.value,
+      cols: Number(f.cols.value),
+      rows: Number(f.rows.value),
+      defaultHold: Number(f.defaultHold.value),
+      shuffle: f.shuffle.checked,
+      scrambleColors: list(f.scrambleColors.value),
+      accentColors: list(f.accentColors.value),
+    });
+    state.settings = s;
+    fillSettings(s);
+    $('server-name').textContent = s.name;
+    renderMessages(); // previews depend on board size
+    toast('Settings saved');
+  } catch (e) { toast(e.message, true); }
+};
+
+// --- displays -------------------------------------------------------------
+
+function renderClients(clients) {
+  const tb = $('clients');
+  tb.textContent = '';
+  const shown = clients.filter((c) => c.role === 'display');
+  if (!shown.length) {
+    const tr = tb.insertRow();
+    const td = tr.insertCell();
+    td.colSpan = 5;
+    td.className = 'muted';
+    td.textContent = 'No displays connected yet. Open FlipOff on an Apple TV on this network.';
+    return;
+  }
+  for (const c of shown) {
+    const tr = tb.insertRow();
+    for (const v of [c.name, c.platform || '?', c.addr, c.rttMs ? `${c.rttMs.toFixed(1)} ms` : '—', new Date(c.connected).toLocaleTimeString()]) {
+      tr.insertCell().textContent = v;
+    }
+  }
+}
+
+async function load() {
+  state = await api('GET', '/api/state');
+  $('server-name').textContent = state.server.name;
+  fillSettings(state.settings);
+  if (!dirty) { messages = state.messages; renderMessages(); }
+  renderClients(state.clients);
+}
+
+function debounce(f, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); };
+}
+
+window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
+load().catch((e) => toast(e.message, true));
+setInterval(async () => {
+  try { renderClients((await api('GET', '/api/state')).clients); } catch { /* offline */ }
+}, 3000);

@@ -1,0 +1,141 @@
+# flipoffd: the FlipOff server
+
+`flipoffd` runs on an always-on Mac (a Mac mini is ideal), much like Plex Media
+Server. It:
+
+- keeps the **message playlist** and board settings (`flipoff.json` in the data directory),
+- drives **every FlipOff display in sync**: Apple TVs and browser displays all flip the same tiles at the same moment,
+- **announces itself on the local network** over Bonjour (`_flipoff._tcp`), so Apple TVs find it with no setup,
+- **starts at boot** through launchd,
+- serves a **web admin page** for editing what the board shows.
+
+It's a single Go binary with no runtime dependencies. The admin page and the
+browser display are embedded in it.
+
+## Install on the Mac mini
+
+You need Go 1.24+ (`brew install go`).
+
+```bash
+cd server
+make install          # builds, copies to /usr/local/bin, installs the boot service (asks for your password)
+```
+
+That's it. Open the admin page at **http://<mac-mini>.local:3547/**. Port 3547
+spells FLIP on a phone keypad.
+
+`make install` runs `sudo flipoffd install`, which writes
+`/Library/LaunchDaemons/io.cardboardbox.flipoffd.plist`. That's a LaunchDaemon,
+so the server starts at boot before anyone logs in, runs as your user, and is
+restarted if it ever exits. Data lives in
+`~/Library/Application Support/FlipOff`, logs in `~/Library/Logs/FlipOff/flipoffd.log`.
+
+Other options:
+
+```bash
+flipoffd install --user        # LaunchAgent: start when you log in instead (no sudo)
+sudo flipoffd install --port 8080 --password hunter2
+sudo flipoffd uninstall        # stop it starting automatically
+flipoffd serve --data ./data   # just run it in the foreground
+```
+
+On Linux, `sudo flipoffd install` writes a systemd unit instead.
+
+**Mac mini tips (same as for Plex):**
+- System Settings › Energy: turn on *Prevent automatic sleeping when the display is off*.
+  If the Mac sleeps, the TVs keep showing the last message and reconnect when it wakes.
+- If macOS asks whether `flipoffd` may accept incoming network connections, click *Allow*.
+
+## Command line
+
+```
+flipoffd serve [--port 3547] [--data DIR] [--password PW] [--no-bonjour]
+flipoffd install [--user] [same flags]
+flipoffd uninstall [--user]
+flipoffd version
+```
+
+`--password` (or `FLIPOFF_PASSWORD`) protects the admin page and API with HTTP
+basic auth (any username). Displays never need it.
+
+## Admin page
+
+- **Live preview** of the board, plus Prev / Pause / Next for every TV.
+- **Show now**: interrupt the playlist with a one-off message for N seconds.
+- **Playlist**: free text per message. Line breaks are kept, long lines word-wrap,
+  and there's a live tile preview with a warning if the text doesn't fit. Each
+  message has its own hold time, alignment and enabled toggle, and can be reordered.
+  Live tokens: `{TIME}`, `{TIME24}`, `{DATE}`, `{DAY}`, `{YEAR}`.
+- **Settings**: server name (what the TVs show), board size (default 22×5), default hold
+  time, shuffle, and the scramble and accent color palettes.
+- **Connected displays**, with network latency.
+
+There's also a full-screen browser display at **/display**, which works on any
+smart TV browser or old laptop and stays in sync with the Apple TVs.
+
+## HTTP API
+
+Handy for Shortcuts, Home Assistant and cron. Mutating requests must send
+`Content-Type: application/json`.
+
+```bash
+# Put something on every board for 60 seconds, then go back to the playlist
+curl -X POST http://mac-mini.local:3547/api/show \
+     -H 'Content-Type: application/json' \
+     -d '{"text":"DINNER IS READY","seconds":60}'
+
+curl -X POST http://mac-mini.local:3547/api/control -H 'Content-Type: application/json' -d '{"action":"next"}'
+# actions: next, prev, pause, resume, toggle
+
+curl http://mac-mini.local:3547/api/state           # settings, playlist, status, displays
+curl -X PUT  .../api/messages  -d '[{"text":"HELLO","enabled":true,"hold":10}]'   # replace the playlist
+curl -X PUT  .../api/settings  -d '{"cols":22,"rows":5}'                          # change any settings
+curl -X POST .../api/preview   -d '{"text":"HELLO WORLD"}'                         # lay out without showing
+```
+
+## How sync works
+
+The server does all the thinking and the displays only play it back.
+
+1. When the board should change, the server lays out the text (word wrap,
+   centering) and **scripts the whole animation**: which tiles change, each
+   tile's start delay, and the exact random characters and colors it flips
+   through. The script goes into one `show` event that also carries
+   `showAt`, a moment about 300 ms in the future on the server's clock.
+2. Each display keeps an NTP-style estimate of the server clock (ping/pong over
+   the WebSocket, keeping the fastest round trip), so a TV with a wrong clock
+   still starts on time.
+3. A display draws every frame as a pure function of `(event, server time)`.
+   Two TVs can't drift apart, and a TV that joins mid-transition picks up at
+   the same frame as the others.
+
+Remote-control presses on any TV go to the server, which applies them and
+broadcasts the result, so every TV follows. As on a real board, Next/Prev
+pressed mid-flip is queued until the current flip settles.
+
+WebSocket protocol (`/ws`, JSON text frames):
+
+| Direction | Message |
+|---|---|
+| server → display | `welcome` `{server:{id,name,version,protocol}}` |
+| server → display | `show` `{seq, showAt, cols, rows, from[], to[], tiles[{i,d,s,k}], duration, tick, settle, palette[], accent, paused, label, …}` |
+| server → display | `status` `{paused, index, count, override, label}` |
+| server → display | `pong` `{t0, server}` |
+| display → server | `hello` `{id, name, platform, role}` · `ping` `{t0}` · `command` `{action}` |
+
+Tile `i` shows `from` until `showAt + d`, then frame *k* of `s` on palette
+color `k[k]` from `showAt + d + k·tick`, then its `to` character with a
+`settle` ms wobble.
+
+## Development
+
+```bash
+make test     # go vet + race-enabled tests
+make run      # foreground server with ./data
+make mac      # darwin arm64/amd64 binaries (universal with lipo on a Mac)
+```
+
+Layout: `cmd/flipoffd` (CLI), `internal/board` (layout + animation scripts),
+`internal/engine` (playlist and scheduling), `internal/hub` (WebSockets),
+`internal/mdns` (Bonjour), `internal/service` (launchd/systemd),
+`internal/store` (persistence), `internal/web` (HTTP API + embedded pages).

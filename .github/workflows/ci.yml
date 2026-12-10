@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: make mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flipoffd-macos
+          path: server/bin/flipoffd-darwin-*
+
+  tvos:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apple-tv
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core unit tests
+        run: swift test
+      - name: Build tvOS app (simulator, unsigned)
+        run: |
+          xcodebuild -project FlipOff.xcodeproj -target FlipOff \
+            -sdk appletvsimulator -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 40
+          test "${PIPESTATUS[0]}" -eq 0

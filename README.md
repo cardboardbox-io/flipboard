@@ -4,6 +4,25 @@
 
 ![FlipOff Screenshot](screenshot.png)
 
+## New: Apple TV app + home server
+
+Run FlipOff on every TV in the house, all in sync, managed from one web page:
+
+- **[`server/`](server)**: `flipoffd`, a small Go server for your Mac mini, in
+  the spirit of Plex Media Server. It holds the message playlist, keeps every
+  board flipping in lockstep, announces itself on your network over Bonjour,
+  starts at boot, and has a web admin page (`http://<mac>.local:3547/`).
+- **[`apple-tv/`](apple-tv)**: a SwiftUI tvOS app with the split-flap
+  animation and Siri Remote controls. It finds the server automatically.
+
+```bash
+cd server && make install      # on the Mac mini: build, install, start at boot
+open apple-tv/FlipOff.xcodeproj # build and run on your Apple TV
+```
+
+Any browser can join as a synced display at `http://<mac>.local:3547/display`.
+See [server/README.md](server/README.md) and [apple-tv/README.md](apple-tv/README.md).
+
 ## What is this?
 
 FlipOff is a free, open-source web app that emulates a classic mechanical split-flap (flip-board) airport terminal display — the kind you'd see at train stations and airports. It runs full-screen in any browser, turning a TV or large monitor into a beautiful retro display.
