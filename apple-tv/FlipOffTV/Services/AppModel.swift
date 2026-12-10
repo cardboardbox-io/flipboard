@@ -105,7 +105,8 @@ final class AppModel {
             choose(s)
         } else if servers.count == 1, savedServerID == nil {
             choose(servers[0])
-        } else if servers.count > 1, !autoPickerShown {
+        } else if !servers.isEmpty, !autoPickerShown {
+            // Several servers, or the remembered one is gone: let the user pick.
             autoPickerShown = true
             showPicker = true
         }
