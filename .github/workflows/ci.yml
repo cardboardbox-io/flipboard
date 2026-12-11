@@ -38,3 +38,9 @@ jobs:
             -sdk appletvsimulator -configuration Debug \
             CODE_SIGNING_ALLOWED=NO build | tail -n 40
           test "${PIPESTATUS[0]}" -eq 0
+      - name: Archive tvOS app (device, unsigned) to check the release build
+        run: |
+          xcodebuild archive -project FlipOff.xcodeproj -scheme FlipOff -configuration Release \
+            -destination 'generic/platform=tvOS' -archivePath build/check.xcarchive \
+            CODE_SIGNING_ALLOWED=NO | tail -n 40
+          test "${PIPESTATUS[0]}" -eq 0

@@ -16,6 +16,58 @@ same message and flips the same tiles at the same moment.
 Requires tvOS 17 or later. If you prefer [XcodeGen](https://github.com/yonaskolb/XcodeGen),
 `project.yml` regenerates an equivalent project.
 
+## Releasing to the App Store
+
+Releases are uploaded to App Store Connect, where they appear in TestFlight.
+From there you submit them for review. Everything uses Apple's own `xcodebuild`
+with automatic signing, so there are no certificates or profiles to manage by hand.
+
+**From GitHub Actions:** push a tag such as `tvos-v1.0.0`, or run *tvOS release*
+from the Actions tab. The tag sets the version; the build number is a UTC timestamp.
+
+**From a Mac:**
+
+```bash
+cd apple-tv
+APPLE_TEAM_ID=ABCDE12345 VERSION=1.0.0 make testflight   # archive, sign, upload
+APPLE_TEAM_ID=ABCDE12345 make ipa                         # signed .ipa, no upload
+make archive-check                                        # unsigned release build
+```
+
+On a Mac where Xcode is signed in to your Apple ID, no API key is needed.
+
+### What you need to set up once
+
+1. **Apple Developer Program membership** (US$99/year) at developer.apple.com.
+   Your **Team ID** is under *Membership details*.
+2. **App ID.** In Certificates, Identifiers & Profiles, register the bundle ID
+   `io.cardboardbox.flipoff`, or change `PRODUCT_BUNDLE_IDENTIFIER` in the project
+   to one you own. No special capabilities are needed.
+3. **App record.** In App Store Connect › Apps › **+** › New App: platform
+   **tvOS**, the bundle ID above, a name, and an SKU. The API can't create this.
+4. **App Store Connect API key** (for CI). In App Store Connect › Users and Access ›
+   Integrations › App Store Connect API, create a key with the **Admin** role.
+   Admin is required so automatic signing can create the cloud-managed
+   distribution certificate. Note the **Key ID** and **Issuer ID**, and download the
+   `.p8` file. It can only be downloaded once.
+5. **GitHub secrets** (repository Settings › Secrets and variables › Actions):
+   `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY` (the
+   full text of the `.p8` file).
+6. **Store listing**, filled in on App Store Connect before your first review:
+   screenshots (1920×1080 or 3840×2160 Apple TV), description, privacy policy URL,
+   age rating, and the App Privacy questionnaire (FlipOff collects no data;
+   `PrivacyInfo.xcprivacy` declares the one API it uses).
+
+Export compliance is pre-answered: `ITSAppUsesNonExemptEncryption = NO`, since the
+app only talks to your server on your local network.
+
+**App Review note:** the app does nothing useful without a FlipOff server, and
+reviewers won't have one. In *App Review Information*, explain that it's a
+companion to a self-hosted server. Expect pushback under guideline 2.1 unless
+the reviewers can see it working: a demo video link in the notes helps, and a
+built-in demo mode (local quotes when no server is found) would remove the
+problem entirely.
+
 ## First launch
 
 The app searches the network for FlipOff servers over Bonjour, the way the Plex
@@ -61,6 +113,7 @@ FlipOffTV/
   Views/                      board, tiles, info panel, server picker
   Resources/flap.mp3          recording of a real split-flap display
   Assets.xcassets             layered app icon + Top Shelf image
+  PrivacyInfo.xcprivacy       privacy manifest (required for the App Store)
 ```
 
 `TileView` draws each tile, and `TimelineView` only ticks while a transition is
