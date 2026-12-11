@@ -224,6 +224,49 @@ $('save-settings').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
+// --- iMessage -------------------------------------------------------------
+
+function fillIMessage(im) {
+  const f = $('imessage');
+  f.enabled.checked = im.enabled;
+  f.prefix.value = im.prefix || '';
+  f.seconds.value = im.seconds;
+  f.allowedSenders.value = (im.allowedSenders || []).join('\n');
+}
+
+function renderIMessageStatus(st, settings) {
+  const labels = { off: 'Off', watching: 'Watching Messages', error: 'Needs setup', unsupported: 'Mac only' };
+  const pill = $('im-state');
+  pill.textContent = st ? labels[st.state] || st.state : '';
+  pill.className = 'pill ' + (st?.state === 'watching' ? 'ok' : st?.state === 'error' ? 'bad' : '');
+  let warn = st?.error || '';
+  if (!warn && settings?.imessage.enabled && !settings.imessage.allowedSenders.length) {
+    warn = 'No allowed senders yet, so every text is ignored.';
+  }
+  $('im-error').textContent = warn;
+  $('im-last').textContent = st?.last
+    ? `Last shown: "${st.last.text}" from ${st.last.sender} at ${new Date(st.last.at).toLocaleTimeString()}` + (st.ignored ? ` · ${st.ignored} other texts ignored` : '')
+    : '';
+}
+
+$('save-imessage').onclick = async () => {
+  const f = $('imessage');
+  try {
+    const s = await api('PUT', '/api/settings', {
+      imessage: {
+        enabled: f.enabled.checked,
+        prefix: f.prefix.value.trim(),
+        seconds: Number(f.seconds.value) || 0,
+        allowedSenders: f.allowedSenders.value.split('\n').map((x) => x.trim()).filter(Boolean),
+      },
+    });
+    state.settings = s;
+    fillIMessage(s.imessage);
+    renderIMessageStatus(state.imessage, s);
+    toast('iMessage settings saved');
+  } catch (e) { toast(e.message, true); }
+};
+
 // --- displays -------------------------------------------------------------
 
 function renderClients(clients) {
@@ -250,6 +293,8 @@ async function load() {
   state = await api('GET', '/api/state');
   $('server-name').textContent = state.server.name;
   fillSettings(state.settings);
+  fillIMessage(state.settings.imessage);
+  renderIMessageStatus(state.imessage, state.settings);
   if (!dirty) { messages = state.messages; renderMessages(); }
   renderClients(state.clients);
 }
@@ -262,5 +307,10 @@ function debounce(f, ms) {
 window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 load().catch((e) => toast(e.message, true));
 setInterval(async () => {
-  try { renderClients((await api('GET', '/api/state')).clients); } catch { /* offline */ }
+  try {
+    const st = await api('GET', '/api/state');
+    renderClients(st.clients);
+    state.imessage = st.imessage;
+    renderIMessageStatus(st.imessage, state.settings);
+  } catch { /* offline */ }
 }, 3000);

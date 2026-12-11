@@ -26,6 +26,16 @@ type Settings struct {
 	Shuffle        bool     `json:"shuffle"`        // play enabled messages in random order
 	ScrambleColors []string `json:"scrambleColors"` // flap colors flashed while scrambling
 	AccentColors   []string `json:"accentColors"`   // side accent bars, rotated each message
+
+	IMessage IMessageSettings `json:"imessage"`
+}
+
+// IMessageSettings control putting incoming iMessages on the board (macOS).
+type IMessageSettings struct {
+	Enabled        bool     `json:"enabled"`
+	AllowedSenders []string `json:"allowedSenders"` // phone numbers or Apple ID emails; empty allows nobody
+	Prefix         string   `json:"prefix"`         // e.g. "board:"; only messages starting with it are shown. Empty shows all.
+	Seconds        int      `json:"seconds"`        // how long a text stays up; 0 = until Next is pressed
 }
 
 // Message is one entry in the playlist.
@@ -53,6 +63,7 @@ func DefaultSettings() Settings {
 		DefaultHold:    6,
 		ScrambleColors: []string{"#00AAFF", "#00FFCC", "#AA00FF", "#FF2D00", "#FFCC00", "#FFFFFF"},
 		AccentColors:   []string{"#00FF7F", "#FF4D00", "#AA00FF", "#00AAFF", "#00FFCC"},
+		IMessage:       IMessageSettings{Seconds: 300},
 	}
 }
 
@@ -100,6 +111,9 @@ func (s *Settings) Validate() error {
 	if s.DefaultHold < 1 || s.DefaultHold > 86400 {
 		return errors.New("defaultHold must be between 1 and 86400 seconds")
 	}
+	if err := s.IMessage.validate(); err != nil {
+		return err
+	}
 	def := DefaultSettings()
 	if len(s.ScrambleColors) == 0 {
 		s.ScrambleColors = def.ScrambleColors
@@ -115,6 +129,29 @@ func (s *Settings) Validate() error {
 			return fmt.Errorf("invalid color %q (use #RRGGBB)", c)
 		}
 	}
+	return nil
+}
+
+func (m *IMessageSettings) validate() error {
+	if m.Seconds < 0 || m.Seconds > 86400 {
+		return errors.New("imessage seconds must be between 0 and 86400")
+	}
+	if len(m.Prefix) > 32 {
+		return errors.New("imessage prefix must be at most 32 characters")
+	}
+	if len(m.AllowedSenders) > 50 {
+		return errors.New("at most 50 allowed iMessage senders")
+	}
+	clean := []string{}
+	for _, a := range m.AllowedSenders {
+		if a = strings.TrimSpace(a); a != "" {
+			if len(a) > 100 {
+				return errors.New("allowed sender too long")
+			}
+			clean = append(clean, a)
+		}
+	}
+	m.AllowedSenders = clean
 	return nil
 }
 
@@ -194,6 +231,7 @@ func (s *Store) Snapshot() Data {
 	d.Messages = append([]Message(nil), s.data.Messages...)
 	d.Settings.ScrambleColors = append([]string(nil), s.data.Settings.ScrambleColors...)
 	d.Settings.AccentColors = append([]string(nil), s.data.Settings.AccentColors...)
+	d.Settings.IMessage.AllowedSenders = append([]string(nil), s.data.Settings.IMessage.AllowedSenders...)
 	return d
 }
 

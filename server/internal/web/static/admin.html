@@ -69,6 +69,24 @@
     </section>
 
     <section class="card">
+      <div class="card-head">
+        <h2>iMessage</h2>
+        <span class="pill" id="im-state"></span>
+        <div class="spacer"></div>
+        <button class="btn primary" id="save-imessage">Save iMessage</button>
+      </div>
+      <p class="muted">Text the Mac mini's iMessage account and the message goes on every board. Only the senders listed here can do this. Texting <code>next</code>, <code>prev</code>, <code>pause</code> or <code>resume</code> controls the playlist instead.</p>
+      <p class="warn" id="im-error"></p>
+      <form id="imessage" class="grid-form" onsubmit="return false">
+        <label class="check"><input name="enabled" type="checkbox"> Show iMessages on the board</label>
+        <label>Only texts starting with <input name="prefix" maxlength="32" placeholder="(any text)"></label>
+        <label>Keep on board for (s) <input name="seconds" type="number" min="0" max="86400" title="0 = until someone presses Next"></label>
+        <label class="wide">Allowed senders: phone numbers or Apple ID emails, one per line <textarea name="allowedSenders" rows="3" placeholder="+1 555 123 4567&#10;me@icloud.com"></textarea></label>
+      </form>
+      <p class="muted" id="im-last"></p>
+    </section>
+
+    <section class="card">
       <h2>Connected displays</h2>
       <table class="clients"><thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Latency</th><th>Since</th></tr></thead><tbody id="clients"></tbody></table>
     </section>

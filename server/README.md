@@ -46,10 +46,49 @@ On Linux, `sudo flipoffd install` writes a systemd unit instead.
   If the Mac sleeps, the TVs keep showing the last message and reconnect when it wakes.
 - If macOS asks whether `flipoffd` may accept incoming network connections, click *Allow*.
 
+## Text the board (iMessage)
+
+Send an iMessage to the Mac mini and every board shows it, e.g. *"board: Dinner's ready!"*.
+
+flipoffd reads new messages from the Mac's Messages database
+(`~/Library/Messages/chat.db`) read-only, every 2 seconds. It never sends
+anything and never touches the database.
+
+**One-time macOS setup on the Mac mini:**
+
+1. **Sign in to iMessage.** Open Messages, sign in with an Apple ID, and turn on
+   iMessage. A dedicated Apple ID just for the board works best. It gets its
+   own address that the family can text, and your personal texts never pass
+   through the board's filter. If you use your own Apple ID, set a prefix (below).
+2. **Stay logged in.** Messages only receives texts while a user is logged in.
+   Under System Settings › Users & Groups, turn on *Automatically log in as* for
+   that user, so it keeps working after a power cut. That user must also be the one
+   flipoffd runs as (`make install` uses the user who ran it).
+3. **Grant Full Disk Access.** macOS protects `chat.db`. Open System Settings ›
+   Privacy & Security › Full Disk Access, click **+**, press ⌘⇧G, enter
+   `/usr/local/bin/flipoffd`, add it, and make sure the switch is on. Then restart
+   the server with `sudo launchctl kickstart -k system/io.cardboardbox.flipoffd`.
+   **After every `make install` (a rebuilt binary), turn the switch off and on again**:
+   macOS ties the permission to that exact build.
+4. **Turn it on in the admin page** (iMessage section):
+   - **Allowed senders**: phone numbers and/or Apple ID emails, one per line. Only these
+     people can put text on the board. Any formatting works: `(555) 123-4567` matches `+15551234567`.
+     With an empty list, everything is ignored.
+   - **Only texts starting with** (optional), e.g. `board:`. Other texts are
+     ignored, and the prefix is removed before the text is shown.
+   - **Keep on board for**: seconds before the playlist resumes (0 = until someone presses Next).
+
+The status pill says *Watching Messages* when it's working. If it says *Needs
+setup*, the message underneath explains why; usually Full Disk Access is missing.
+
+A text that is exactly `next`, `prev`, `pause` or `resume` (after the prefix)
+controls the playlist instead of being shown. Photos, tapbacks and your own
+replies are ignored.
+
 ## Command line
 
 ```
-flipoffd serve [--port 3547] [--data DIR] [--password PW] [--no-bonjour]
+flipoffd serve [--port 3547] [--data DIR] [--password PW] [--no-bonjour] [--imessage-db FILE]
 flipoffd install [--user] [same flags]
 flipoffd uninstall [--user]
 flipoffd version
@@ -68,6 +107,7 @@ basic auth (any username). Displays never need it.
   Live tokens: `{TIME}`, `{TIME24}`, `{DATE}`, `{DAY}`, `{YEAR}`.
 - **Settings**: server name (what the TVs show), board size (default 22×5), default hold
   time, shuffle, and the scramble and accent color palettes.
+- **iMessage**: let chosen people text the board (see below).
 - **Connected displays**, with network latency.
 
 There's also a full-screen browser display at **/display**, which works on any
@@ -137,5 +177,5 @@ make mac      # darwin arm64/amd64 binaries (universal with lipo on a Mac)
 
 Layout: `cmd/flipoffd` (CLI), `internal/board` (layout + animation scripts),
 `internal/engine` (playlist and scheduling), `internal/hub` (WebSockets),
-`internal/mdns` (Bonjour), `internal/service` (launchd/systemd),
+`internal/mdns` (Bonjour), `internal/imessage` (Messages watcher), `internal/service` (launchd/systemd),
 `internal/store` (persistence), `internal/web` (HTTP API + embedded pages).

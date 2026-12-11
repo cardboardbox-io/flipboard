@@ -44,6 +44,9 @@ type Server struct {
 	// OnSettings is called after settings are saved (e.g. to re-advertise
 	// under a new name).
 	OnSettings func(store.Settings)
+
+	// IMessage reports the iMessage watcher's status for the admin page.
+	IMessage func() any
 }
 
 // Handler returns the HTTP handler.
@@ -152,7 +155,15 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		"status":   s.Engine.CurrentStatus(),
 		"board":    s.Engine.Current().To,
 		"clients":  s.Hub.Clients(),
+		"imessage": s.imessageStatus(),
 	})
+}
+
+func (s *Server) imessageStatus() any {
+	if s.IMessage == nil {
+		return nil
+	}
+	return s.IMessage()
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {

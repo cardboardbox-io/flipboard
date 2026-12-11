@@ -59,3 +59,5 @@ table.clients { width: 100%; border-collapse: collapse; margin-top: 10px; }
 #toast.show { opacity: 1; }
 #toast.error { border-color: #a33; color: #ffb3b3; }
 @media (max-width: 760px) { .grid-form { grid-template-columns: 1fr 1fr; } .row { flex-direction: column; } .msg { grid-template-columns: 1fr; } }
+#imessage textarea { text-transform: none; }
+.grid-form label.wide textarea { width: 100%; }

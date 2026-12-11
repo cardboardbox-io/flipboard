@@ -20,12 +20,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/cardboardbox-io/flipoff/server/internal/board"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
+	"github.com/cardboardbox-io/flipoff/server/internal/imessage"
 	"github.com/cardboardbox-io/flipoff/server/internal/mdns"
 	"github.com/cardboardbox-io/flipoff/server/internal/service"
 	"github.com/cardboardbox-io/flipoff/server/internal/store"
@@ -82,6 +85,7 @@ Serve flags (also accepted by install):
   --data DIR        data directory (default: ~/Library/Application Support/FlipOff on macOS)
   --password PW     protect the admin page and API (or set FLIPOFF_PASSWORD)
   --no-bonjour      don't announce the server on the local network
+  --imessage-db F   Messages database to watch (default ~/Library/Messages/chat.db)
 `)
 }
 
@@ -90,6 +94,7 @@ type serveFlags struct {
 	data      string
 	password  string
 	noBonjour bool
+	chatDB    string
 }
 
 func parseServe(fs *flag.FlagSet, args []string) (*serveFlags, error) {
@@ -98,6 +103,7 @@ func parseServe(fs *flag.FlagSet, args []string) (*serveFlags, error) {
 	fs.StringVar(&f.data, "data", "", "data directory")
 	fs.StringVar(&f.password, "password", os.Getenv("FLIPOFF_PASSWORD"), "admin password")
 	fs.BoolVar(&f.noBonjour, "no-bonjour", false, "disable Bonjour")
+	fs.StringVar(&f.chatDB, "imessage-db", "", "Messages database (default ~/Library/Messages/chat.db)")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -170,9 +176,27 @@ func serve(args []string) error {
 	}
 	advertise(st.Snapshot().Settings.Name)
 
+	// iMessage: texts from allowed senders go on every board.
+	im := &imessage.Watcher{
+		DBPath:   f.chatDB,
+		Settings: func() store.IMessageSettings { return st.Snapshot().Settings.IMessage },
+		OnMessage: func(m imessage.Message) {
+			log.Printf("imessage from %s: %q", m.Sender, m.Text)
+			switch cmd := strings.ToLower(strings.TrimSpace(m.Text)); cmd {
+			case "next", "prev", "previous", "pause", "resume", "play":
+				eng.Command(cmd)
+			default:
+				secs := st.Snapshot().Settings.IMessage.Seconds
+				eng.ShowText(m.Text, board.AlignCenter, time.Duration(secs)*time.Second)
+			}
+		},
+	}
+	go im.Run(ctx)
+
 	srv := &web.Server{
 		Store: st, Engine: eng, Hub: h, Info: info, Password: f.password,
 		OnSettings: func(s store.Settings) { advertise(s.Name) },
+		IMessage:   func() any { return im.Status() },
 	}
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
@@ -241,6 +265,9 @@ func serviceOptions(args []string, name string) (service.Options, error) {
 	}
 	if f.noBonjour {
 		o.Args = append(o.Args, "--no-bonjour")
+	}
+	if f.chatDB != "" {
+		o.Args = append(o.Args, "--imessage-db", f.chatDB)
 	}
 	return o, nil
 }
