@@ -3,7 +3,7 @@ import Foundation
 /// What one tile looks like at an instant.
 struct TileVisual: Equatable, Sendable {
     var char: Character
-    var palette: Int?   // scramble background, index into the event palette
+    var color: String?  // flap background "#RRGGBB": a scramble color, or a picture tile's color
     var tilt: Double    // 0...1 settle wobble
 }
 
@@ -19,6 +19,8 @@ struct PreparedShow: Equatable, Sendable {
     let event: ShowEvent
     let from: [Character]
     let to: [Character]
+    let fromColors: [String?]
+    let toColors: [String?]
     let anims: [Int: Anim]
 
     var cols: Int { event.cols }
@@ -30,6 +32,8 @@ struct PreparedShow: Equatable, Sendable {
         event = ev
         to = Self.flatten(ev.to, cols: ev.cols, rows: ev.rows)
         from = Self.flatten(ev.from, cols: ev.cols, rows: ev.rows)
+        fromColors = Self.resolve(ev.fromColors, ev.colors, cols: ev.cols, rows: ev.rows)
+        toColors = Self.resolve(ev.toColors, ev.colors, cols: ev.cols, rows: ev.rows)
         var a: [Int: Anim] = [:]
         for t in ev.tiles {
             let colors = t.k.map { c -> Int in Int(c.asciiValue ?? 48) - 48 }
@@ -48,18 +52,28 @@ struct PreparedShow: Equatable, Sendable {
         return out
     }
 
+    /// Turns a grid of palette codes into a flat array of hex colors.
+    private static func resolve(_ grid: [String]?, _ table: [String: String]?, cols: Int, rows: Int) -> [String?] {
+        var out = [String?](repeating: nil, count: cols * rows)
+        guard let grid, let table else { return out }
+        for (i, code) in flatten(grid, cols: cols, rows: rows).enumerated() where code != " " && code != "." {
+            out[i] = table[String(code)]
+        }
+        return out
+    }
+
     /// State of tile `i` at `t` ms after showAt.
     func tile(_ i: Int, at t: Double) -> TileVisual {
-        guard let a = anims[i] else { return TileVisual(char: to[i], palette: nil, tilt: 0) }
-        if t < a.delay { return TileVisual(char: from[i], palette: nil, tilt: 0) }
+        guard let a = anims[i] else { return TileVisual(char: to[i], color: toColors[i], tilt: 0) }
+        if t < a.delay { return TileVisual(char: from[i], color: fromColors[i], tilt: 0) }
         let tick = Double(max(event.tick, 1))
         let k = Int(((t - a.delay) / tick).rounded(.down))
         if k < a.chars.count {
             let p = a.colors[k]
-            return TileVisual(char: a.chars[k], palette: p >= 0 && p < event.palette.count ? p : nil, tilt: 0)
+            return TileVisual(char: a.chars[k], color: p >= 0 && p < event.palette.count ? event.palette[p] : nil, tilt: 0)
         }
         let st = t - a.delay - Double(a.chars.count) * tick
-        return TileVisual(char: to[i], palette: nil, tilt: settleTilt(st, settle: Double(event.settle)))
+        return TileVisual(char: to[i], color: toColors[i], tilt: settleTilt(st, settle: Double(event.settle)))
     }
 }
 

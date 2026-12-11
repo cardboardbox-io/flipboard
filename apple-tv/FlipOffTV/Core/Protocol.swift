@@ -45,6 +45,12 @@ struct ShowEvent: Decodable, Equatable, Sendable {
     let count: Int
     let `override`: Bool
     let label: String
+    // Pictures: per-tile palette codes for the resting state before and
+    // after the transition (' ' or '.' = no color), and the code → "#RRGGBB"
+    // table. Absent for plain text messages.
+    var fromColors: [String]? = nil
+    var toColors: [String]? = nil
+    var colors: [String: String]? = nil
 
     var status: PlaybackStatus {
         PlaybackStatus(paused: paused, index: index, count: count, override: `override`, label: label)

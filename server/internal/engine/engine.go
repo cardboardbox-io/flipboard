@@ -6,6 +6,7 @@ package engine
 import (
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,20 +22,25 @@ const Lead = 300 * time.Millisecond
 // A display that knows the server clock can compute exactly what every tile
 // looks like at any instant from this event alone.
 type ShowEvent struct {
-	Type      string           `json:"type"` // always "show"
-	Seq       int64            `json:"seq"`
-	ShowAt    int64            `json:"showAt"` // unix ms, server clock
-	Cols      int              `json:"cols"`
-	Rows      int              `json:"rows"`
-	From      []string         `json:"from"`
-	To        []string         `json:"to"`
-	Tiles     []board.TileAnim `json:"tiles"`
-	Duration  int              `json:"duration"` // ms
-	Tick      int              `json:"tick"`     // ms per scramble frame
-	Settle    int              `json:"settle"`   // ms of settle wobble
-	Palette   []string         `json:"palette"`  // scramble colors, indexed by TileAnim.Colors
-	Accent    string           `json:"accent"`
-	MessageID string           `json:"messageId,omitempty"`
+	Type   string   `json:"type"` // always "show"
+	Seq    int64    `json:"seq"`
+	ShowAt int64    `json:"showAt"` // unix ms, server clock
+	Cols   int      `json:"cols"`
+	Rows   int      `json:"rows"`
+	From   []string `json:"from"`
+	To     []string `json:"to"`
+	// Optional resting tile colors (pictures): rows like To, where a palette
+	// code means "solid color" and ' ' means "show the character".
+	FromColors []string          `json:"fromColors,omitempty"`
+	ToColors   []string          `json:"toColors,omitempty"`
+	Colors     map[string]string `json:"colors,omitempty"` // code → #RRGGBB
+	Tiles      []board.TileAnim  `json:"tiles"`
+	Duration   int               `json:"duration"` // ms
+	Tick       int               `json:"tick"`     // ms per scramble frame
+	Settle     int               `json:"settle"`   // ms of settle wobble
+	Palette    []string          `json:"palette"`  // scramble colors, indexed by TileAnim.Colors
+	Accent     string            `json:"accent"`
+	MessageID  string            `json:"messageId,omitempty"`
 	Status
 }
 
@@ -149,6 +155,16 @@ func (e *Engine) ShowText(text string, align board.Align, hold time.Duration) {
 	res := board.Layout(board.ExpandTokens(text, e.now()), set.Cols, set.Rows, align)
 	e.override = true
 	e.showLocked(res.Lines, "", hold)
+}
+
+// ShowPicture interrupts the playlist with pixel art (rows of color codes)
+// for hold (0 = until the next command), then resumes rotation.
+func (e *Engine) ShowPicture(rows []string, hold time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	set := e.store.Snapshot().Settings
+	e.override = true
+	e.showGridLocked(board.Blank(set.Cols, set.Rows), board.FitPicture(rows, set.Cols, set.Rows), "", hold)
 }
 
 // Reload reacts to settings or playlist edits: if what is on screen is no
@@ -275,29 +291,41 @@ func (e *Engine) showMessageLocked(d store.Data, i int) {
 	if hold <= 0 {
 		hold = d.Settings.DefaultHold
 	}
-	res := board.Layout(board.ExpandTokens(m.Text, e.now()), d.Settings.Cols, d.Settings.Rows, m.Align)
 	e.curID, e.curText = m.ID, msgKey(m)
 	e.history = append(e.history, m.ID)
 	if len(e.history) > 100 {
 		e.history = e.history[len(e.history)-100:]
 	}
+	if len(m.Picture) > 0 {
+		e.showGridLocked(board.Blank(d.Settings.Cols, d.Settings.Rows), board.FitPicture(m.Picture, d.Settings.Cols, d.Settings.Rows), m.ID, time.Duration(hold)*time.Second)
+		return
+	}
+	res := board.Layout(board.ExpandTokens(m.Text, e.now()), d.Settings.Cols, d.Settings.Rows, m.Align)
 	e.showLocked(res.Lines, m.ID, time.Duration(hold)*time.Second)
 }
 
 // showLocked starts a transition to grid. hold > 0 schedules the next advance
 // that long after the transition settles; hold == 0 means stay indefinitely.
 func (e *Engine) showLocked(grid []string, id string, hold time.Duration) {
+	e.showGridLocked(grid, nil, id, hold)
+}
+
+// showGridLocked is showLocked with an optional color grid (pictures).
+func (e *Engine) showGridLocked(grid, colors []string, id string, hold time.Duration) {
 	set := e.store.Snapshot().Settings
 	if id == "" {
 		e.curID, e.curText = "", ""
 	}
-	from := e.cur.To
+	from, fromColors := e.cur.To, e.cur.ToColors
 	if e.cur.Cols != set.Cols || e.cur.Rows != set.Rows {
-		from = board.Blank(set.Cols, set.Rows)
+		from, fromColors = board.Blank(set.Cols, set.Rows), nil
+	}
+	if !board.HasColor(colors) {
+		colors = nil
 	}
 	// If the previous transition hasn't finished, start from its target: the
 	// displays snap unfinished tiles, which only happens on overrides/edits.
-	plan := board.PlanTransition(from, grid, set.Cols, len(set.ScrambleColors), e.timing, e.rng)
+	plan := board.PlanTransition(from, grid, set.Cols, len(set.ScrambleColors), e.timing, e.rng, fromColors, colors)
 	showAt := e.now().Add(Lead).UnixMilli()
 	accent := ""
 	if len(plan.Tiles) > 0 || e.cur.Accent == "" {
@@ -307,20 +335,25 @@ func (e *Engine) showLocked(grid []string, id string, hold time.Duration) {
 		accent = e.cur.Accent
 	}
 	e.cur = ShowEvent{
-		Type:      "show",
-		Seq:       e.cur.Seq + 1,
-		ShowAt:    showAt,
-		Cols:      set.Cols,
-		Rows:      set.Rows,
-		From:      from,
-		To:        grid,
-		Tiles:     plan.Tiles,
-		Duration:  plan.Duration,
-		Tick:      e.timing.Tick,
-		Settle:    e.timing.Settle,
-		Palette:   set.ScrambleColors,
-		Accent:    accent,
-		MessageID: id,
+		Type:       "show",
+		Seq:        e.cur.Seq + 1,
+		ShowAt:     showAt,
+		Cols:       set.Cols,
+		Rows:       set.Rows,
+		From:       from,
+		To:         grid,
+		FromColors: fromColors,
+		ToColors:   colors,
+		Tiles:      plan.Tiles,
+		Duration:   plan.Duration,
+		Tick:       e.timing.Tick,
+		Settle:     e.timing.Settle,
+		Palette:    set.ScrambleColors,
+		Accent:     accent,
+		MessageID:  id,
+	}
+	if fromColors != nil || colors != nil {
+		e.cur.Colors = board.PaletteMap()
 	}
 	e.cur.Status = e.statusLocked()
 	if e.cur.Tiles == nil {
@@ -402,6 +435,8 @@ func (e *Engine) cancelTimerLocked() {
 	e.timerGen++
 }
 
-func msgKey(m store.Message) string { return m.Text + "\x00" + string(m.Align) }
+func msgKey(m store.Message) string {
+	return m.Text + "\x00" + string(m.Align) + "\x00" + strings.Join(m.Picture, "/")
+}
 
 func itoa(i int) string { return strconv.Itoa(i) }

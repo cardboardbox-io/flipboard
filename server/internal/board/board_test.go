@@ -79,3 +79,29 @@ func TestPlanDeterministic(t *testing.T) {
 		t.Fatal("plans differ")
 	}
 }
+
+func TestFitPicture(t *testing.T) {
+	got := FitPicture([]string{"rx", "bb"}, 4, 3)
+	want := []string{" R  ", " BB ", "    "}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("row %d = %q, want %q (%q)", i, got[i], want[i], got)
+		}
+	}
+	if !HasColor(got) || HasColor(Blank(4, 3)) {
+		t.Fatal("HasColor")
+	}
+}
+
+func TestPlanColorChange(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	blank := Blank(3, 1)
+	p := PlanTransition(blank, blank, 3, 6, DefaultTiming, rng, []string{"   "}, []string{" R "})
+	if len(p.Tiles) != 1 || p.Tiles[0].Index != 1 {
+		t.Fatalf("%+v", p.Tiles)
+	}
+	p = PlanTransition(blank, blank, 3, 6, DefaultTiming, rng, []string{" R "}, []string{" R "})
+	if len(p.Tiles) != 0 {
+		t.Fatal("unchanged color should not animate")
+	}
+}

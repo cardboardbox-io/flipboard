@@ -6,13 +6,17 @@
 //	GET  /api/state      settings, playlist, playback status, connected displays
 //	PUT  /api/settings   replace settings
 //	PUT  /api/messages   replace the playlist
-//	POST /api/show       {"text": "...", "seconds": 30, "align": "center"} show now
+//	POST /api/show       {"text": "...", "seconds": 30, "align": "center"} show now,
+//	                     or {"picture": ["..RR..", ...], "seconds": 30}
+//	POST /api/picture    {"description": "a red heart"} draw a picture with Claude (not shown)
+//	PUT  /api/ai-key     {"key": "sk-ant-..."} save the Anthropic API key ("" removes it); never read back
 //	POST /api/control    {"action": "next|prev|pause|resume|toggle"}
 //	POST /api/preview    {"text": "...", "align": "left"} lay out without showing
 //	GET  /ws             display/admin WebSocket (see package hub)
 package web
 
 import (
+	"context"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
@@ -24,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cardboardbox-io/flipoff/server/internal/artist"
 	"github.com/cardboardbox-io/flipoff/server/internal/board"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
@@ -47,6 +52,9 @@ type Server struct {
 
 	// IMessage reports the iMessage watcher's status for the admin page.
 	IMessage func() any
+
+	// Artist draws pictures from descriptions; nil disables the feature.
+	Artist *artist.Artist
 }
 
 // Handler returns the HTTP handler.
@@ -65,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/show", s.auth(s.json(s.postShow)))
 	mux.HandleFunc("POST /api/control", s.auth(s.json(s.postControl)))
 	mux.HandleFunc("POST /api/preview", s.auth(s.json(s.postPreview)))
+	mux.HandleFunc("POST /api/picture", s.auth(s.json(s.postPicture)))
+	mux.HandleFunc("PUT /api/ai-key", s.auth(s.json(s.putAIKey)))
 	return securityHeaders(mux)
 }
 
@@ -156,7 +166,20 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		"board":    s.Engine.Current().To,
 		"clients":  s.Hub.Clients(),
 		"imessage": s.imessageStatus(),
+		"ai":       s.aiStatus(),
+		"palette":  board.PaletteMap(),
 	})
+}
+
+func (s *Server) aiStatus() any {
+	if s.Artist == nil {
+		return nil
+	}
+	return map[string]any{
+		"model":    artist.Model,
+		"keySaved": s.Artist.HasSavedKey(),
+		"envKey":   artist.EnvKey(),
+	}
 }
 
 func (s *Server) imessageStatus() any {
@@ -202,6 +225,7 @@ func (s *Server) putMessages(w http.ResponseWriter, r *http.Request) {
 
 type showReq struct {
 	Text    string      `json:"text"`
+	Picture []string    `json:"picture"`
 	Seconds int         `json:"seconds"`
 	Align   board.Align `json:"align"`
 }
@@ -216,13 +240,28 @@ func (s *Server) postShow(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("text too long"))
 		return
 	}
+	if len(req.Picture) > board.MaxRows {
+		writeErr(w, http.StatusBadRequest, errors.New("picture too tall"))
+		return
+	}
+	for _, row := range req.Picture {
+		if len(row) > board.MaxCols {
+			writeErr(w, http.StatusBadRequest, errors.New("picture too wide"))
+			return
+		}
+	}
 	if req.Seconds <= 0 {
 		req.Seconds = 30
 	}
 	if req.Seconds > 86400 {
 		req.Seconds = 86400
 	}
-	s.Engine.ShowText(req.Text, req.Align, time.Duration(req.Seconds)*time.Second)
+	hold := time.Duration(req.Seconds) * time.Second
+	if len(req.Picture) > 0 {
+		s.Engine.ShowPicture(board.NormalizePicture(req.Picture), hold)
+	} else {
+		s.Engine.ShowText(req.Text, req.Align, hold)
+	}
 	writeJSON(w, s.Engine.CurrentStatus())
 }
 
@@ -252,4 +291,51 @@ func (s *Server) postPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	set := s.Store.Snapshot().Settings
 	writeJSON(w, board.Layout(board.ExpandTokens(req.Text, time.Now()), set.Cols, set.Rows, req.Align))
+}
+
+func (s *Server) postPicture(w http.ResponseWriter, r *http.Request) {
+	if s.Artist == nil {
+		writeErr(w, http.StatusNotFound, errors.New("picture drawing is not enabled"))
+		return
+	}
+	var req struct {
+		Description string `json:"description"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	req.Description = strings.TrimSpace(req.Description)
+	if req.Description == "" || len(req.Description) > 500 {
+		writeErr(w, http.StatusBadRequest, errors.New("describe the picture in 1-500 characters"))
+		return
+	}
+	set := s.Store.Snapshot().Settings
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	pic, err := s.Artist.Draw(ctx, req.Description, set.Cols, set.Rows)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, pic)
+}
+
+func (s *Server) putAIKey(w http.ResponseWriter, r *http.Request) {
+	if s.Artist == nil {
+		writeErr(w, http.StatusNotFound, errors.New("picture drawing is not enabled"))
+		return
+	}
+	var req struct {
+		Key string `json:"key"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.Artist.SaveKey(req.Key); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, s.aiStatus())
 }

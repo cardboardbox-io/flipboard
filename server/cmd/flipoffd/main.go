@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cardboardbox-io/flipoff/server/internal/artist"
 	"github.com/cardboardbox-io/flipoff/server/internal/board"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
@@ -176,18 +177,36 @@ func serve(args []string) error {
 	}
 	advertise(st.Snapshot().Settings.Name)
 
+	// Pictures drawn by Claude from a description.
+	art := &artist.Artist{KeyFile: filepath.Join(f.data, "anthropic-key")}
+
 	// iMessage: texts from allowed senders go on every board.
 	im := &imessage.Watcher{
 		DBPath:   f.chatDB,
 		Settings: func() store.IMessageSettings { return st.Snapshot().Settings.IMessage },
 		OnMessage: func(m imessage.Message) {
 			log.Printf("imessage from %s: %q", m.Sender, m.Text)
-			switch cmd := strings.ToLower(strings.TrimSpace(m.Text)); cmd {
+			secs := time.Duration(st.Snapshot().Settings.IMessage.Seconds) * time.Second
+			text := strings.TrimSpace(m.Text)
+			if desc, ok := drawRequest(text); ok {
+				go func() { // drawing takes a while; don't hold up the next text
+					set := st.Snapshot().Settings
+					dctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+					defer cancel()
+					pic, err := art.Draw(dctx, desc, set.Cols, set.Rows)
+					if err != nil {
+						log.Printf("imessage draw %q: %v", desc, err)
+						return
+					}
+					eng.ShowPicture(pic.Rows, secs)
+				}()
+				return
+			}
+			switch cmd := strings.ToLower(text); cmd {
 			case "next", "prev", "previous", "pause", "resume", "play":
 				eng.Command(cmd)
 			default:
-				secs := st.Snapshot().Settings.IMessage.Seconds
-				eng.ShowText(m.Text, board.AlignCenter, time.Duration(secs)*time.Second)
+				eng.ShowText(m.Text, board.AlignCenter, secs)
 			}
 		},
 	}
@@ -197,6 +216,7 @@ func serve(args []string) error {
 		Store: st, Engine: eng, Hub: h, Info: info, Password: f.password,
 		OnSettings: func(s store.Settings) { advertise(s.Name) },
 		IMessage:   func() any { return im.Status() },
+		Artist:     art,
 	}
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
@@ -305,4 +325,13 @@ func portOf(args []string) int {
 		}
 	}
 	return DefaultPort
+}
+
+// drawRequest recognizes "draw <description>" texts.
+func drawRequest(text string) (string, bool) {
+	if len(text) < 6 || !strings.EqualFold(text[:5], "draw ") {
+		return "", false
+	}
+	desc := strings.TrimSpace(text[5:])
+	return desc, desc != ""
 }

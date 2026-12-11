@@ -83,14 +83,21 @@ export class FlipBoard {
     const ev = this.ev;
     const r = Math.floor(i / ev.cols), c = i % ev.cols;
     const a = this.anims.get(i);
-    if (!a) return { ch: ev.to[r][c], color: null, tilt: 0 };
-    if (t < a.d) return { ch: ev.from[r]?.[c] ?? ' ', color: null, tilt: 0 };
+    if (!a) return { ch: ev.to[r][c], color: this.rest(ev.toColors, r, c), tilt: 0 };
+    if (t < a.d) return { ch: ev.from[r]?.[c] ?? ' ', color: this.rest(ev.fromColors, r, c), tilt: 0 };
     const k = Math.floor((t - a.d) / ev.tick);
     if (k < a.s.length) {
       return { ch: a.s[k], color: ev.palette[a.k.charCodeAt(k) - 48] || null, tilt: 0 };
     }
     const st = t - a.d - a.s.length * ev.tick;
-    return { ch: ev.to[r][c], color: null, tilt: settleTilt(st, ev.settle) };
+    return { ch: ev.to[r][c], color: this.rest(ev.toColors, r, c), tilt: settleTilt(st, ev.settle) };
+  }
+
+  // Resting color of a picture tile: a palette code looked up in ev.colors.
+  rest(grid, r, c) {
+    const code = grid?.[r]?.[c];
+    if (!code || code === ' ' || code === '.') return null;
+    return this.ev.colors?.[code] || null;
   }
 
   _loop() {

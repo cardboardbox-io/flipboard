@@ -5,15 +5,9 @@ import SwiftUI
 struct TileView: View, Equatable {
     let visual: TileVisual
     let size: CGFloat
-    let palette: [String]
-
-    private var scrambleHex: String? {
-        guard let p = visual.palette, p < palette.count else { return nil }
-        return palette[p]
-    }
 
     var body: some View {
-        let hex = scrambleHex
+        let hex = visual.color
         ZStack {
             RoundedRectangle(cornerRadius: 3)
                 .fill(Color(white: 0.067))

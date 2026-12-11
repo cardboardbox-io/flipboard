@@ -61,3 +61,10 @@ table.clients { width: 100%; border-collapse: collapse; margin-top: 10px; }
 @media (max-width: 760px) { .grid-form { grid-template-columns: 1fr 1fr; } .row { flex-direction: column; } .msg { grid-template-columns: 1fr; } }
 #imessage textarea { text-transform: none; }
 .grid-form label.wide textarea { width: 100%; }
+.mini.picture span { height: 11px; }
+#draw-result { margin-top: 12px; }
+#draw-result .controls { margin-top: 10px; }
+#ai-key-box { margin-top: 14px; }
+#ai-key-box summary { cursor: pointer; color: #aaa; }
+.msg .body > input { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+#draw-result .controls { justify-content: flex-start; }

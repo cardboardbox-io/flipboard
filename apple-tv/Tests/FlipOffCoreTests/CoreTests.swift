@@ -22,13 +22,30 @@ final class CoreTests: XCTestCase {
         let p = PreparedShow(ev)
         XCTAssertEqual(p.tile(0, at: 0).char, "A")              // unchanged tile
         XCTAssertEqual(p.tile(1, at: 10).char, "B")             // before its delay
-        XCTAssertEqual(p.tile(1, at: 25), TileVisual(char: "Q", palette: 0, tilt: 0))
-        XCTAssertEqual(p.tile(1, at: 25 + 70 * 2 + 1), TileVisual(char: "S", palette: 2, tilt: 0))
+        XCTAssertEqual(p.tile(1, at: 25), TileVisual(char: "Q", color: "#00AAFF", tilt: 0))
+        XCTAssertEqual(p.tile(1, at: 25 + 70 * 2 + 1), TileVisual(char: "S", color: "#FFFFFF", tilt: 0))
         let landed = p.tile(1, at: 25 + 70 * 3 + 150)
         XCTAssertEqual(landed.char, "X")
         XCTAssertEqual(landed.tilt, 1, accuracy: 0.001)         // peak of settle wobble
         XCTAssertEqual(p.tile(1, at: 10_000).tilt, 0)
         XCTAssertEqual(p.endTime, 1710)
+    }
+
+    func testPictureColors() throws {
+        let pic = """
+        {"type":"show","seq":4,"showAt":0,"cols":3,"rows":1,"from":["   "],"to":["   "],
+         "tiles":[{"i":0,"d":0,"s":"AB","k":"10"}],"duration":600,"tick":70,"settle":450,
+         "palette":["#00AAFF","#00FFCC"],"accent":"#00FF7F","paused":false,"index":-1,"count":0,
+         "override":true,"label":"LIVE","fromColors":[" B "],"toColors":["RB."],
+         "colors":{"R":"#FF2D00","B":"#00AAFF"}}
+        """
+        guard case let .show(ev) = try ServerMessage.decode(Data(pic.utf8)) else { return XCTFail() }
+        let p = PreparedShow(ev)
+        XCTAssertEqual(p.tile(0, at: 0).color, "#00FFCC")     // scrambling
+        XCTAssertEqual(p.tile(0, at: 1_000).color, "#FF2D00") // landed on red
+        XCTAssertEqual(p.tile(1, at: 0).color, "#00AAFF")     // unchanged blue tile
+        XCTAssertNil(p.tile(2, at: 1_000).color)              // empty tile
+        XCTAssertNil(PreparedShow(localBoard(["hi"])).tile(0, at: 0).color)
     }
 
     func testClockSyncPicksFastestSample() {

@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/coder/websocket"
 
+	"github.com/cardboardbox-io/flipoff/server/internal/artist"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
 	"github.com/cardboardbox-io/flipoff/server/internal/store"
@@ -160,5 +164,65 @@ func TestWebSocket(t *testing.T) {
 	}
 	if !e.CurrentStatus().Paused {
 		t.Fatal("not paused")
+	}
+}
+
+func TestPictureAPI(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := func() hub.ServerInfo { return hub.ServerInfo{ID: "x", Name: "x", Protocol: 1} }
+	h := hub.New(info)
+	e := engine.New(st, h.Broadcast, "IDLE")
+	h.Engine = e
+	e.Start()
+	t.Cleanup(e.Stop)
+
+	var auth string
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization") + r.Header.Get("X-Api-Key")
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"m","stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1},"content":[{"type":"text","text":"{\"title\":\"Sun\",\"rows\":[\"YY\"]}"}]}`)
+	}))
+	t.Cleanup(fake.Close)
+	keyFile := filepath.Join(t.TempDir(), "anthropic-key")
+	art := &artist.Artist{KeyFile: keyFile, Options: []option.RequestOption{option.WithBaseURL(fake.URL), option.WithMaxRetries(0)}}
+	ts := httptest.NewServer((&Server{Store: st, Engine: e, Hub: h, Info: info, Artist: art}).Handler())
+	t.Cleanup(ts.Close)
+
+	res, body := do(t, "PUT", ts.URL+"/api/ai-key", `{"key":"sk-ant-secret"}`)
+	if res.StatusCode != 200 || body["keySaved"] != true {
+		t.Fatal(res.Status, body)
+	}
+	_, state := do(t, "GET", ts.URL+"/api/state", "")
+	raw, _ := json.Marshal(state)
+	if strings.Contains(string(raw), "sk-ant-secret") || state["ai"].(map[string]any)["keySaved"] != true {
+		t.Fatalf("state leaks or lacks key status: %s", raw)
+	}
+
+	res, body = do(t, "POST", ts.URL+"/api/picture", `{"description":"a sun"}`)
+	if res.StatusCode != 200 || body["title"] != "Sun" || !strings.Contains(auth, "sk-ant-secret") {
+		t.Fatal(res.Status, body, auth)
+	}
+	rows := body["rows"].([]any)
+	set := st.Snapshot().Settings
+	if len(rows) != set.Rows || len(rows[0].(string)) != set.Cols || !strings.HasPrefix(rows[0].(string), "YY") {
+		t.Fatalf("rows %v", rows)
+	}
+	res, _ = do(t, "POST", ts.URL+"/api/picture", `{"description":""}`)
+	if res.StatusCode != 400 {
+		t.Fatal(res.Status)
+	}
+
+	res, _ = do(t, "POST", ts.URL+"/api/show", `{"picture":["RG","BW"],"seconds":5}`)
+	cur := e.Current()
+	if res.StatusCode != 200 || cur.ToColors == nil || cur.Colors["R"] == "" {
+		t.Fatalf("%s %+v", res.Status, cur)
+	}
+
+	res, body = do(t, "PUT", ts.URL+"/api/ai-key", `{"key":""}`)
+	if res.StatusCode != 200 || body["keySaved"] != false {
+		t.Fatal(res.Status, body)
 	}
 }

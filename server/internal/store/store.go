@@ -45,6 +45,9 @@ type Message struct {
 	Hold    int         `json:"hold"`    // seconds; 0 means Settings.DefaultHold
 	Enabled bool        `json:"enabled"` // disabled messages are skipped
 	Align   board.Align `json:"align"`
+	// Picture, if set, is shown instead of Text: rows of color codes
+	// (see board.Palette), '.' for an empty tile. Text then holds its description.
+	Picture []string `json:"picture,omitempty"`
 }
 
 // Data is everything that is persisted.
@@ -172,6 +175,17 @@ func ValidateMessages(msgs []Message) error {
 		}
 		if m.Hold < 0 || m.Hold > 86400 {
 			return fmt.Errorf("message %d: hold must be between 0 and 86400 seconds", i+1)
+		}
+		if len(m.Picture) > board.MaxRows {
+			return fmt.Errorf("message %d: picture has too many rows", i+1)
+		}
+		for _, r := range m.Picture {
+			if len(r) > board.MaxCols {
+				return fmt.Errorf("message %d: picture row too long", i+1)
+			}
+		}
+		if len(m.Picture) > 0 {
+			m.Picture = board.NormalizePicture(m.Picture)
 		}
 		switch m.Align {
 		case board.AlignCenter, board.AlignLeft, board.AlignRight:

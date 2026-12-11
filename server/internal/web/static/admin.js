@@ -92,6 +92,7 @@ function messageItem(m, idx) {
 
   const body = document.createElement('div');
   body.className = 'body';
+  if (m.picture?.length) return pictureItem(li, num, body, m, idx);
   const ta = document.createElement('textarea');
   ta.rows = Math.max(2, Math.min(6, m.text.split('\n').length));
   ta.value = m.text;
@@ -116,7 +117,37 @@ function messageItem(m, idx) {
   opts.append(labelled(enabled, 'Enabled'), labelled(hold, 'Hold (s)'), labelled(align, 'Align'));
 
   body.append(ta, mini, warn, opts);
+  li.append(num, body, sideButtons(m, idx));
+  preview(m, mini, warn);
+  return li;
+}
 
+// A playlist item holding a drawn picture: its title, a colored preview,
+// and the same options as a text message (minus alignment).
+function pictureItem(li, num, body, m, idx) {
+  const title = document.createElement('input');
+  title.value = m.text;
+  title.placeholder = 'Picture title';
+  title.maxLength = 60;
+  title.oninput = () => { m.text = title.value; setDirty(true); };
+  const mini = document.createElement('div');
+  mini.className = 'mini picture';
+  drawPicture(mini, m.picture);
+  const opts = document.createElement('div');
+  opts.className = 'opts';
+  const enabled = checkbox(m.enabled, (v) => { m.enabled = v; li.classList.toggle('disabled', !v); });
+  const hold = document.createElement('input');
+  hold.type = 'number'; hold.min = 0; hold.max = 86400;
+  hold.placeholder = String(state?.settings.defaultHold ?? '');
+  hold.value = m.hold || '';
+  hold.oninput = () => { m.hold = Number(hold.value) || 0; setDirty(true); };
+  opts.append(labelled(enabled, 'Enabled'), labelled(hold, 'Hold (s)'));
+  body.append(title, mini, opts);
+  li.append(num, body, sideButtons(m, idx));
+  return li;
+}
+
+function sideButtons(m, idx) {
   const side = document.createElement('div');
   side.className = 'side';
   side.append(
@@ -125,10 +156,21 @@ function messageItem(m, idx) {
     button('Show', () => showOne(m)),
     button('Delete', () => { messages.splice(idx, 1); setDirty(true); renderMessages(); }, false, 'danger'),
   );
+  return side;
+}
 
-  li.append(num, body, side);
-  preview(m, mini, warn);
-  return li;
+// Paints rows of palette codes into a grid of small colored squares.
+function drawPicture(el, rows) {
+  const palette = state?.palette || {};
+  el.textContent = '';
+  const cols = Math.max(1, ...rows.map((r) => r.length));
+  el.style.gridTemplateColumns = `repeat(${cols}, 11px)`;
+  for (const row of rows) for (let c = 0; c < cols; c++) {
+    const s = document.createElement('span');
+    const color = palette[row[c]];
+    if (color) s.style.backgroundColor = color;
+    el.appendChild(s);
+  }
 }
 
 function checkbox(v, on) {
@@ -156,7 +198,9 @@ function move(i, d) {
   renderMessages();
 }
 async function showOne(m) {
-  try { await api('POST', '/api/show', { text: m.text, align: m.align, seconds: m.hold || state.settings.defaultHold }); }
+  const seconds = m.hold || state.settings.defaultHold;
+  const body = m.picture?.length ? { picture: m.picture, seconds } : { text: m.text, align: m.align, seconds };
+  try { await api('POST', '/api/show', body); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -189,6 +233,66 @@ $('save').onclick = async () => {
     toast('Playlist saved');
   } catch (e) { toast(e.message, true); }
 };
+
+// --- pictures -------------------------------------------------------------
+
+let drawn = null; // last generated {title, rows}
+
+$('draw-go').onclick = async () => {
+  const description = $('draw-text').value.trim();
+  if (!description) return;
+  $('draw-go').disabled = true;
+  $('draw-status').textContent = 'Drawing… (this can take a little while)';
+  try {
+    drawn = await api('POST', '/api/picture', { description });
+    $('draw-title').textContent = drawn.title || description;
+    drawPicture($('draw-preview'), drawn.rows);
+    $('draw-result').hidden = false;
+    $('draw-status').textContent = '';
+  } catch (e) {
+    $('draw-status').textContent = '';
+    toast(e.message, true);
+    if (/credentials|API key|ant auth/.test(e.message)) $('ai-key-box').open = true;
+  } finally {
+    $('draw-go').disabled = false;
+  }
+};
+
+$('draw-show').onclick = async () => {
+  if (!drawn) return;
+  try {
+    await api('POST', '/api/show', { picture: drawn.rows, seconds: Number($('draw-seconds').value) || 60 });
+    toast('Sent to board');
+  } catch (e) { toast(e.message, true); }
+};
+
+$('draw-add').onclick = () => {
+  if (!drawn) return;
+  messages.push({ id: '', text: drawn.title || 'Picture', picture: drawn.rows, hold: 0, enabled: true, align: 'center' });
+  setDirty(true);
+  renderMessages();
+  toast('Added: press Save playlist to keep it');
+};
+
+function renderAIStatus(ai) {
+  if (!ai) { $('draw-card').hidden = true; return; }
+  const pill = $('ai-state');
+  if (ai.keySaved) { pill.textContent = 'Key saved'; pill.className = 'pill ok'; }
+  else if (ai.envKey) { pill.textContent = 'Key from environment'; pill.className = 'pill ok'; }
+  else { pill.textContent = 'Uses ant auth login'; pill.className = 'pill'; }
+  $('ai-key-remove').disabled = !ai.keySaved;
+}
+
+async function saveKey(key) {
+  try {
+    state.ai = await api('PUT', '/api/ai-key', { key });
+    $('ai-key').value = '';
+    renderAIStatus(state.ai);
+    toast(key ? 'API key saved' : 'Saved key removed');
+  } catch (e) { toast(e.message, true); }
+}
+$('ai-key-save').onclick = () => { const k = $('ai-key').value.trim(); if (k) saveKey(k); };
+$('ai-key-remove').onclick = () => saveKey('');
 
 // --- settings -------------------------------------------------------------
 
@@ -295,6 +399,7 @@ async function load() {
   fillSettings(state.settings);
   fillIMessage(state.settings.imessage);
   renderIMessageStatus(state.imessage, state.settings);
+  renderAIStatus(state.ai);
   if (!dirty) { messages = state.messages; renderMessages(); }
   renderClients(state.clients);
 }

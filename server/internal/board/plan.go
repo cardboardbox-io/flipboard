@@ -33,9 +33,21 @@ type Plan struct {
 }
 
 // PlanTransition scripts the animation from one grid to another. Only tiles
-// whose character changes animate, just like a real board. Grids of a
-// different shape are treated as starting from blank.
-func PlanTransition(from, to []string, cols int, paletteSize int, t Timing, rng *rand.Rand) Plan {
+// whose character (or resting color) changes animate, just like a real
+// board. Grids of a different shape are treated as starting from blank.
+// fromColors/toColors are optional color grids (see FitPicture); nil means
+// no colored tiles.
+func PlanTransition(from, to []string, cols int, paletteSize int, t Timing, rng *rand.Rand, colorGrids ...[]string) Plan {
+	var fromC, toC []string
+	if len(colorGrids) == 2 {
+		fromC, toC = colorGrids[0], colorGrids[1]
+	}
+	colorAt := func(g []string, r, c int) byte {
+		if r < len(g) && c < len(g[r]) {
+			return g[r][c]
+		}
+		return ' '
+	}
 	if paletteSize < 1 {
 		paletteSize = 1
 	}
@@ -52,11 +64,17 @@ func PlanTransition(from, to []string, cols int, paletteSize int, t Timing, rng 
 			prev = []rune(from[r])
 		}
 		for c, ch := range target {
-			if c < len(prev) && prev[c] == ch {
-				continue
+			fc, tc := colorAt(fromC, r, c), colorAt(toC, r, c)
+			if !sameShape {
+				fc = ' '
 			}
-			if len(prev) <= c && ch == ' ' {
-				continue // blank onto blank
+			if fc == tc {
+				if c < len(prev) && prev[c] == ch {
+					continue
+				}
+				if len(prev) <= c && ch == ' ' && tc == ' ' {
+					continue // blank onto blank
+				}
 			}
 			steps := t.MinSteps
 			if t.MaxSteps > t.MinSteps {

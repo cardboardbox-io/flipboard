@@ -12,6 +12,8 @@ Run FlipOff on every TV in the house, all in sync, managed from one web page:
   the spirit of Plex Media Server. It holds the message playlist, keeps every
   board flipping in lockstep, announces itself on your network over Bonjour,
   starts at boot, and has a web admin page (`http://<mac>.local:3547/`).
+  Family members can text the board over iMessage, and Claude can paint a
+  picture from a description using the colored flaps.
 - **[`apple-tv/`](apple-tv)**: a SwiftUI tvOS app with the split-flap
   animation and Siri Remote controls. It finds the server automatically.
 

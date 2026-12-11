@@ -39,6 +39,39 @@
       </div>
     </section>
 
+    <section class="card" id="draw-card">
+      <div class="card-head">
+        <h2>Draw a picture</h2>
+        <span class="pill" id="ai-state"></span>
+      </div>
+      <p class="muted">Describe a picture and Claude paints it with the board's colored flaps. Each drawing is one call to the Anthropic API (a few cents at most).</p>
+      <div class="row">
+        <textarea id="draw-text" rows="2" maxlength="500" placeholder="a sunset over the ocean"></textarea>
+        <div class="col">
+          <button class="btn primary" id="draw-go">Draw</button>
+          <span class="muted" id="draw-status"></span>
+        </div>
+      </div>
+      <div id="draw-result" hidden>
+        <p><strong id="draw-title"></strong></p>
+        <div class="mini picture" id="draw-preview"></div>
+        <div class="controls">
+          <label>For <input type="number" id="draw-seconds" min="1" max="86400" value="60"> s</label>
+          <button class="btn primary" id="draw-show">Show now</button>
+          <button class="btn" id="draw-add">Add to playlist</button>
+        </div>
+      </div>
+      <details id="ai-key-box">
+        <summary>Anthropic API key</summary>
+        <p class="muted">flipoffd uses, in order: a key saved here, <code>ANTHROPIC_API_KEY</code>, or a sign-in from <code>ant auth login</code> run as the user flipoffd runs as. A saved key is stored in the server's data folder, readable only by that user, and never shown again.</p>
+        <div class="controls">
+          <input type="password" id="ai-key" placeholder="sk-ant-…" autocomplete="off" size="40">
+          <button class="btn primary" id="ai-key-save">Save key</button>
+          <button class="btn danger" id="ai-key-remove">Remove saved key</button>
+        </div>
+      </details>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <h2>Playlist</h2>
@@ -75,7 +108,7 @@
         <div class="spacer"></div>
         <button class="btn primary" id="save-imessage">Save iMessage</button>
       </div>
-      <p class="muted">Text the Mac mini's iMessage account and the message goes on every board. Only the senders listed here can do this. Texting <code>next</code>, <code>prev</code>, <code>pause</code> or <code>resume</code> controls the playlist instead.</p>
+      <p class="muted">Text the Mac mini's iMessage account and the message goes on every board. Only the senders listed here can do this. Texting <code>next</code>, <code>prev</code>, <code>pause</code> or <code>resume</code> controls the playlist instead, and <code>draw</code> followed by a description (e.g. <code>draw a pumpkin</code>) paints a picture.</p>
       <p class="warn" id="im-error"></p>
       <form id="imessage" class="grid-form" onsubmit="return false">
         <label class="check"><input name="enabled" type="checkbox"> Show iMessages on the board</label>

@@ -54,9 +54,7 @@ struct BoardFrame: View {
             ForEach(0..<show.rows, id: \.self) { r in
                 HStack(spacing: gap) {
                     ForEach(0..<show.cols, id: \.self) { c in
-                        TileView(visual: show.tile(r * show.cols + c, at: t),
-                                 size: tile,
-                                 palette: show.event.palette)
+                        TileView(visual: show.tile(r * show.cols + c, at: t), size: tile)
                             .equatable()
                     }
                 }

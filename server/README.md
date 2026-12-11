@@ -82,8 +82,34 @@ The status pill says *Watching Messages* when it's working. If it says *Needs
 setup*, the message underneath explains why; usually Full Disk Access is missing.
 
 A text that is exactly `next`, `prev`, `pause` or `resume` (after the prefix)
-controls the playlist instead of being shown. Photos, tapbacks and your own
-replies are ignored.
+controls the playlist instead of being shown. A text starting with `draw `
+(e.g. `draw a jack-o'-lantern`) paints a picture (see below) once Claude has
+drawn it, usually within a minute. Photos, tapbacks and your own replies are ignored.
+
+## Draw pictures
+
+Every flap can show a solid color, so the board doubles as a low-resolution
+pixel display. Type a description in **Draw a picture** on the admin page
+(or text `draw …`), and flipoffd asks Claude (`claude-opus-5-5`) to paint it on a
+grid the size of your board, using the board's 12 colors. Preview it, then
+**Show now** or **Add to playlist**. A picture in the playlist flips in like any
+other message, and every TV stays in sync.
+
+This needs Anthropic API access for the user flipoffd runs as. Pick one:
+
+1. **Sign in with the `ant` CLI** (no key to copy): run `ant auth login` *as the
+   user flipoffd runs as* (for the default LaunchDaemon install, that's the user
+   who ran `make install`), then restart flipoffd.
+2. **Paste an API key** from console.anthropic.com into *Anthropic API key* on the
+   admin page. It's saved to `anthropic-key` in the data folder (mode 600) and
+   is never sent back to the browser. It takes priority over the other two.
+3. Set `ANTHROPIC_API_KEY` in the service's environment.
+
+Each drawing is one API request of a few thousand tokens, which costs a few
+cents at most. Nothing is sent to Anthropic unless someone asks for a drawing.
+If Claude's safety filters decline a description, the request is retried on a
+fallback model automatically (the API's server-side fallbacks); if that also
+declines, the admin page says so.
 
 ## Command line
 
@@ -107,6 +133,7 @@ basic auth (any username). Displays never need it.
   Live tokens: `{TIME}`, `{TIME24}`, `{DATE}`, `{DAY}`, `{YEAR}`.
 - **Settings**: server name (what the TVs show), board size (default 22×5), default hold
   time, shuffle, and the scramble and accent color palettes.
+- **Draw a picture**: describe it, and Claude paints it in colored flaps (see above).
 - **iMessage**: let chosen people text the board (see below).
 - **Connected displays**, with network latency.
 
@@ -131,7 +158,15 @@ curl http://mac-mini.local:3547/api/state           # settings, playlist, status
 curl -X PUT  .../api/messages  -d '[{"text":"HELLO","enabled":true,"hold":10}]'   # replace the playlist
 curl -X PUT  .../api/settings  -d '{"cols":22,"rows":5}'                          # change any settings
 curl -X POST .../api/preview   -d '{"text":"HELLO WORLD"}'                         # lay out without showing
+curl -X POST .../api/picture   -d '{"description":"a red heart"}'                  # draw (returns {"title","rows"}; not shown)
+curl -X POST .../api/show      -d '{"picture":["..RR..",".RRRR."],"seconds":60}'  # show a picture
+curl -X PUT  .../api/ai-key    -d '{"key":"sk-ant-..."}'                           # save the API key ("" removes it)
 ```
+
+Picture rows use one character per tile: `R` red, `O` orange, `Y` yellow,
+`G` green, `T` teal, `B` blue, `N` navy, `V` violet, `P` pink, `W` white,
+`K` brown, `A` gray, `.` empty. Playlist messages accept the same
+`"picture"` field. Smaller pictures are centered on the board.
 
 ## How sync works
 

@@ -160,3 +160,33 @@ func TestResizeStartsFromBlank(t *testing.T) {
 		t.Fatalf("%+v", ev)
 	}
 }
+
+func TestPictures(t *testing.T) {
+	e, rec, st := newTestEngine(t, "one")
+	e.Start()
+	e.ShowPicture([]string{"RGB"}, 0)
+	ev := rec.shows()[len(rec.shows())-1]
+	if ev.ToColors[0] != " RGB  " || ev.Colors["R"] == "" || len(ev.Tiles) != 3 || !ev.Override {
+		t.Fatalf("%+v", ev)
+	}
+	// A playlist picture, then back to text: colors are cleared and animate away.
+	d := st.Snapshot()
+	d.Messages = append(d.Messages, store.Message{Text: "flag", Enabled: true, Picture: []string{"bw"}})
+	st.SetMessages(d.Messages)
+	waitFor(t, func() bool { return !e.transitioningLocked() })
+	e.Command("next")
+	waitFor(t, func() bool {
+		return rec.shows()[len(rec.shows())-1].ToColors != nil && rec.shows()[len(rec.shows())-1].MessageID != ""
+	})
+	ev = rec.shows()[len(rec.shows())-1]
+	if ev.ToColors[0] != "  BW  " || len(ev.Tiles) != 3 {
+		t.Fatalf("%+v", ev)
+	}
+	waitFor(t, func() bool { return !e.transitioningLocked() })
+	e.Command("next")
+	waitFor(t, func() bool { return lastTo(rec) == "ONE" })
+	ev = rec.shows()[len(rec.shows())-1]
+	if ev.ToColors != nil || ev.FromColors[0] != "  BW  " || len(ev.Tiles) < 2 {
+		t.Fatalf("%+v", ev)
+	}
+}
