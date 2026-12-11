@@ -28,6 +28,23 @@ type Settings struct {
 	AccentColors   []string `json:"accentColors"`   // side accent bars, rotated each message
 
 	IMessage IMessageSettings `json:"imessage"`
+	Weather  WeatherSettings  `json:"weather"`
+	Stocks   StockSettings    `json:"stocks"`
+}
+
+// WeatherSettings configure the weather feed (Open-Meteo).
+type WeatherSettings struct {
+	Location     string `json:"location"`     // "Oakland, CA", "Paris, France" or "37.8, -122.27"
+	Units        string `json:"units"`        // "imperial" (F, mph) or "metric" (C, km/h)
+	EveryMinutes int    `json:"everyMinutes"` // interrupt the playlist this often; 0 = only as a playlist item
+	Seconds      int    `json:"seconds"`      // how long an interruption stays up
+}
+
+// StockSettings configure the stocks feed (Finnhub).
+type StockSettings struct {
+	Symbols      []string `json:"symbols"` // e.g. AAPL, MSFT
+	EveryMinutes int      `json:"everyMinutes"`
+	Seconds      int      `json:"seconds"`
 }
 
 // IMessageSettings control putting incoming iMessages on the board (macOS).
@@ -48,6 +65,8 @@ type Message struct {
 	// Picture, if set, is shown instead of Text: rows of color codes
 	// (see board.Palette), '.' for an empty tile. Text then holds its description.
 	Picture []string `json:"picture,omitempty"`
+	// Feed, if set ("weather" or "stocks"), shows live data instead of Text.
+	Feed string `json:"feed,omitempty"`
 }
 
 // Data is everything that is persisted.
@@ -67,6 +86,8 @@ func DefaultSettings() Settings {
 		ScrambleColors: []string{"#00AAFF", "#00FFCC", "#AA00FF", "#FF2D00", "#FFCC00", "#FFFFFF"},
 		AccentColors:   []string{"#00FF7F", "#FF4D00", "#AA00FF", "#00AAFF", "#00FFCC"},
 		IMessage:       IMessageSettings{Seconds: 300},
+		Weather:        WeatherSettings{Units: "imperial", Seconds: 20},
+		Stocks:         StockSettings{Symbols: []string{}, Seconds: 20},
 	}
 }
 
@@ -117,6 +138,9 @@ func (s *Settings) Validate() error {
 	if err := s.IMessage.validate(); err != nil {
 		return err
 	}
+	if err := s.validateFeeds(); err != nil {
+		return err
+	}
 	def := DefaultSettings()
 	if len(s.ScrambleColors) == 0 {
 		s.ScrambleColors = def.ScrambleColors
@@ -158,6 +182,56 @@ func (m *IMessageSettings) validate() error {
 	return nil
 }
 
+var symbolRE = regexp.MustCompile(`^[A-Z0-9][A-Z0-9.:\-]{0,15}$`)
+
+func (s *Settings) validateFeeds() error {
+	w := &s.Weather
+	w.Location = strings.TrimSpace(w.Location)
+	if len(w.Location) > 100 {
+		return errors.New("weather location too long")
+	}
+	switch w.Units {
+	case "imperial", "metric":
+	case "":
+		w.Units = "imperial"
+	default:
+		return errors.New(`weather units must be "imperial" or "metric"`)
+	}
+	st := &s.Stocks
+	clean := []string{}
+	seen := map[string]bool{}
+	for _, sym := range st.Symbols {
+		sym = strings.ToUpper(strings.TrimSpace(sym))
+		if sym == "" || seen[sym] {
+			continue
+		}
+		if !symbolRE.MatchString(sym) {
+			return fmt.Errorf("invalid ticker %q", sym)
+		}
+		seen[sym] = true
+		clean = append(clean, sym)
+	}
+	if len(clean) > 20 {
+		return errors.New("at most 20 tickers")
+	}
+	st.Symbols = clean
+	for _, f := range []struct {
+		name          string
+		every, second *int
+	}{{"weather", &w.EveryMinutes, &w.Seconds}, {"stocks", &st.EveryMinutes, &st.Seconds}} {
+		if *f.every < 0 || *f.every > 1440 {
+			return fmt.Errorf("%s: every must be between 0 and 1440 minutes", f.name)
+		}
+		if *f.second == 0 {
+			*f.second = 20
+		}
+		if *f.second < 1 || *f.second > 3600 {
+			return fmt.Errorf("%s: seconds must be between 1 and 3600", f.name)
+		}
+	}
+	return nil
+}
+
 // ValidateMessages normalizes msgs in place.
 func ValidateMessages(msgs []Message) error {
 	if len(msgs) > 500 {
@@ -186,6 +260,14 @@ func ValidateMessages(msgs []Message) error {
 		}
 		if len(m.Picture) > 0 {
 			m.Picture = board.NormalizePicture(m.Picture)
+		}
+		switch m.Feed {
+		case "", "weather", "stocks":
+		default:
+			return fmt.Errorf("message %d: unknown feed %q", i+1, m.Feed)
+		}
+		if m.Feed != "" {
+			m.Picture = nil
 		}
 		switch m.Align {
 		case board.AlignCenter, board.AlignLeft, board.AlignRight:
@@ -246,6 +328,7 @@ func (s *Store) Snapshot() Data {
 	d.Settings.ScrambleColors = append([]string(nil), s.data.Settings.ScrambleColors...)
 	d.Settings.AccentColors = append([]string(nil), s.data.Settings.AccentColors...)
 	d.Settings.IMessage.AllowedSenders = append([]string(nil), s.data.Settings.IMessage.AllowedSenders...)
+	d.Settings.Stocks.Symbols = append([]string{}, s.data.Settings.Stocks.Symbols...)
 	return d
 }
 

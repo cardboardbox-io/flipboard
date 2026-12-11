@@ -10,6 +10,8 @@
 //	                     or {"picture": ["..RR..", ...], "seconds": 30}
 //	POST /api/picture    {"description": "a red heart"} draw a picture with Claude (not shown)
 //	PUT  /api/ai-key     {"key": "sk-ant-..."} save the Anthropic API key ("" removes it); never read back
+//	POST /api/feed       {"feed": "weather|stocks", "seconds": 20} show a live feed now
+//	PUT  /api/stocks-key {"key": "..."} save the Finnhub API key ("" removes it); never read back
 //	POST /api/control    {"action": "next|prev|pause|resume|toggle"}
 //	POST /api/preview    {"text": "...", "align": "left"} lay out without showing
 //	GET  /ws             display/admin WebSocket (see package hub)
@@ -31,6 +33,7 @@ import (
 	"github.com/cardboardbox-io/flipoff/server/internal/artist"
 	"github.com/cardboardbox-io/flipoff/server/internal/board"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
+	"github.com/cardboardbox-io/flipoff/server/internal/feeds"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
 	"github.com/cardboardbox-io/flipoff/server/internal/store"
 )
@@ -55,6 +58,9 @@ type Server struct {
 
 	// Artist draws pictures from descriptions; nil disables the feature.
 	Artist *artist.Artist
+
+	// Feeds provides weather and stock data; nil disables them.
+	Feeds *feeds.Service
 }
 
 // Handler returns the HTTP handler.
@@ -75,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/preview", s.auth(s.json(s.postPreview)))
 	mux.HandleFunc("POST /api/picture", s.auth(s.json(s.postPicture)))
 	mux.HandleFunc("PUT /api/ai-key", s.auth(s.json(s.putAIKey)))
+	mux.HandleFunc("POST /api/feed", s.auth(s.json(s.postFeed)))
+	mux.HandleFunc("PUT /api/stocks-key", s.auth(s.json(s.putStocksKey)))
 	return securityHeaders(mux)
 }
 
@@ -168,7 +176,15 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request) {
 		"imessage": s.imessageStatus(),
 		"ai":       s.aiStatus(),
 		"palette":  board.PaletteMap(),
+		"feeds":    s.feedStatus(),
 	})
+}
+
+func (s *Server) feedStatus() any {
+	if s.Feeds == nil {
+		return nil
+	}
+	return s.Feeds.Status()
 }
 
 func (s *Server) aiStatus() any {
@@ -202,6 +218,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Engine.Reload()
 	s.Hub.Rewelcome()
+	if s.Feeds != nil {
+		s.Feeds.Refresh()
+	}
 	if s.OnSettings != nil {
 		s.OnSettings(set)
 	}
@@ -220,6 +239,9 @@ func (s *Server) putMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Engine.Reload()
+	if s.Feeds != nil {
+		s.Feeds.Refresh()
+	}
 	writeJSON(w, msgs)
 }
 
@@ -284,12 +306,22 @@ func (s *Server) postPreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text  string      `json:"text"`
 		Align board.Align `json:"align"`
+		Feed  string      `json:"feed"`
 	}
 	if err := decode(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	set := s.Store.Snapshot().Settings
+	if req.Feed != "" {
+		if s.Feeds == nil || (req.Feed != feeds.Weather && req.Feed != feeds.Stocks) {
+			writeErr(w, http.StatusBadRequest, errors.New("unknown feed"))
+			return
+		}
+		grid, colors := s.Feeds.Preview(req.Feed, set.Cols, set.Rows)
+		writeJSON(w, map[string]any{"lines": grid, "colors": colors, "fits": true})
+		return
+	}
 	writeJSON(w, board.Layout(board.ExpandTokens(req.Text, time.Now()), set.Cols, set.Rows, req.Align))
 }
 
@@ -338,4 +370,46 @@ func (s *Server) putAIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, s.aiStatus())
+}
+
+func (s *Server) postFeed(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Feed    string `json:"feed"`
+		Seconds int    `json:"seconds"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.Feeds == nil || (req.Feed != feeds.Weather && req.Feed != feeds.Stocks) {
+		writeErr(w, http.StatusBadRequest, errors.New(`feed must be "weather" or "stocks"`))
+		return
+	}
+	if req.Seconds <= 0 {
+		req.Seconds = 20
+	}
+	if req.Seconds > 86400 {
+		req.Seconds = 86400
+	}
+	s.Engine.ShowFeed(req.Feed, time.Duration(req.Seconds)*time.Second)
+	writeJSON(w, s.Engine.CurrentStatus())
+}
+
+func (s *Server) putStocksKey(w http.ResponseWriter, r *http.Request) {
+	if s.Feeds == nil {
+		writeErr(w, http.StatusNotFound, errors.New("feeds are not enabled"))
+		return
+	}
+	var req struct {
+		Key string `json:"key"`
+	}
+	if err := decode(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.Feeds.SaveStocksKey(req.Key); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, s.Feeds.Status().Stocks)
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/cardboardbox-io/flipoff/server/internal/artist"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
+	"github.com/cardboardbox-io/flipoff/server/internal/feeds"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
 	"github.com/cardboardbox-io/flipoff/server/internal/store"
 )
@@ -225,4 +226,72 @@ func TestPictureAPI(t *testing.T) {
 	if res.StatusCode != 200 || body["keySaved"] != false {
 		t.Fatal(res.Status, body)
 	}
+}
+
+func TestFeedAPI(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := func() hub.ServerInfo { return hub.ServerInfo{ID: "x", Name: "x", Protocol: 1} }
+	h := hub.New(info)
+	e := engine.New(st, h.Broadcast, "IDLE")
+	fd := &feeds.Service{
+		Settings:      func() store.Settings { return st.Snapshot().Settings },
+		StocksKeyFile: filepath.Join(t.TempDir(), "finnhub-key"),
+	}
+	e.Feeds = fd
+	h.Engine = e
+	e.Start()
+	t.Cleanup(e.Stop)
+	ts := httptest.NewServer((&Server{Store: st, Engine: e, Hub: h, Info: info, Feeds: fd}).Handler())
+	t.Cleanup(ts.Close)
+
+	res, body := do(t, "PUT", ts.URL+"/api/settings", `{"weather":{"location":"Oakland, CA","units":"metric","everyMinutes":30},"stocks":{"symbols":["aapl"," msft",""]}}`)
+	if res.StatusCode != 200 {
+		t.Fatal(res.Status, body)
+	}
+	set := st.Snapshot().Settings
+	if set.Weather.Units != "metric" || set.Weather.Seconds != 20 || strings.Join(set.Stocks.Symbols, ",") != "AAPL,MSFT" {
+		t.Fatalf("%+v", set)
+	}
+	res, body = do(t, "PUT", ts.URL+"/api/settings", `{"stocks":{"symbols":["NOT A TICKER"]}}`)
+	if res.StatusCode != 400 {
+		t.Fatal(res.Status, body)
+	}
+
+	res, body = do(t, "POST", ts.URL+"/api/preview", `{"feed":"stocks"}`)
+	if res.StatusCode != 200 || !strings.Contains(strings.Join(toStrings(body["lines"]), "|"), "FINNHUB KEY") {
+		t.Fatal(res.Status, body)
+	}
+	res, body = do(t, "PUT", ts.URL+"/api/stocks-key", `{"key":"secret-finnhub"}`)
+	if res.StatusCode != 200 || body["keySaved"] != true {
+		t.Fatal(res.Status, body)
+	}
+	_, state := do(t, "GET", ts.URL+"/api/state", "")
+	raw, _ := json.Marshal(state)
+	if strings.Contains(string(raw), "secret-finnhub") || state["feeds"] == nil {
+		t.Fatalf("state leaks or lacks feeds: %s", raw)
+	}
+
+	res, _ = do(t, "POST", ts.URL+"/api/feed", `{"feed":"weather","seconds":5}`)
+	if res.StatusCode != 200 || !e.CurrentStatus().Override {
+		t.Fatal(res.Status)
+	}
+	res, _ = do(t, "POST", ts.URL+"/api/feed", `{"feed":"horoscope"}`)
+	if res.StatusCode != 400 {
+		t.Fatal(res.Status)
+	}
+	res, _ = do(t, "PUT", ts.URL+"/api/messages", `[{"text":"Weather","enabled":true,"feed":"weather"},{"text":"x","enabled":true,"feed":"bogus"}]`)
+	if res.StatusCode != 400 {
+		t.Fatal(res.Status)
+	}
+}
+
+func toStrings(v any) []string {
+	var out []string
+	for _, x := range v.([]any) {
+		out = append(out, x.(string))
+	}
+	return out
 }

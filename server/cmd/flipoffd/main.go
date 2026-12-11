@@ -28,6 +28,7 @@ import (
 	"github.com/cardboardbox-io/flipoff/server/internal/artist"
 	"github.com/cardboardbox-io/flipoff/server/internal/board"
 	"github.com/cardboardbox-io/flipoff/server/internal/engine"
+	"github.com/cardboardbox-io/flipoff/server/internal/feeds"
 	"github.com/cardboardbox-io/flipoff/server/internal/hub"
 	"github.com/cardboardbox-io/flipoff/server/internal/imessage"
 	"github.com/cardboardbox-io/flipoff/server/internal/mdns"
@@ -177,6 +178,25 @@ func serve(args []string) error {
 	}
 	advertise(st.Snapshot().Settings.Name)
 
+	// Weather and stock prices, as playlist items and/or every N minutes.
+	fd := &feeds.Service{
+		Settings:      func() store.Settings { return st.Snapshot().Settings },
+		StocksKeyFile: filepath.Join(f.data, "finnhub-key"),
+		OnInterval: func(feed string) {
+			if eng.CurrentStatus().Override {
+				return // don't cover a "show now" message or a text
+			}
+			set := st.Snapshot().Settings
+			secs := set.Weather.Seconds
+			if feed == feeds.Stocks {
+				secs = set.Stocks.Seconds
+			}
+			eng.ShowFeed(feed, time.Duration(secs)*time.Second)
+		},
+	}
+	eng.Feeds = fd
+	go fd.Run(ctx)
+
 	// Pictures drawn by Claude from a description.
 	art := &artist.Artist{KeyFile: filepath.Join(f.data, "anthropic-key")}
 
@@ -205,6 +225,8 @@ func serve(args []string) error {
 			switch cmd := strings.ToLower(text); cmd {
 			case "next", "prev", "previous", "pause", "resume", "play":
 				eng.Command(cmd)
+			case "weather", "stocks":
+				eng.ShowFeed(cmd, secs)
 			default:
 				eng.ShowText(m.Text, board.AlignCenter, secs)
 			}
@@ -217,6 +239,7 @@ func serve(args []string) error {
 		OnSettings: func(s store.Settings) { advertise(s.Name) },
 		IMessage:   func() any { return im.Status() },
 		Artist:     art,
+		Feeds:      fd,
 	}
 	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 

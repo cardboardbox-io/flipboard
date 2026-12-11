@@ -93,6 +93,7 @@ function messageItem(m, idx) {
   const body = document.createElement('div');
   body.className = 'body';
   if (m.picture?.length) return pictureItem(li, num, body, m, idx);
+  if (m.feed) return feedItem(li, num, body, m, idx);
   const ta = document.createElement('textarea');
   ta.rows = Math.max(2, Math.min(6, m.text.split('\n').length));
   ta.value = m.text;
@@ -147,6 +148,42 @@ function pictureItem(li, num, body, m, idx) {
   return li;
 }
 
+// A live weather or stocks item: a preview of what it shows right now.
+function feedItem(li, num, body, m, idx) {
+  const title = document.createElement('div');
+  title.className = 'feed-title';
+  title.textContent = m.feed === 'weather' ? 'Weather (live)' : 'Stocks (live)';
+  const mini = document.createElement('div');
+  mini.className = 'mini';
+  const opts = document.createElement('div');
+  opts.className = 'opts';
+  const enabled = checkbox(m.enabled, (v) => { m.enabled = v; li.classList.toggle('disabled', !v); });
+  const hold = document.createElement('input');
+  hold.type = 'number'; hold.min = 0; hold.max = 86400;
+  hold.placeholder = String(state?.settings.defaultHold ?? '');
+  hold.value = m.hold || '';
+  hold.oninput = () => { m.hold = Number(hold.value) || 0; setDirty(true); };
+  opts.append(labelled(enabled, 'Enabled'), labelled(hold, 'Hold (s)'));
+  body.append(title, mini, opts);
+  li.append(num, body, sideButtons(m, idx));
+  api('POST', '/api/preview', { feed: m.feed }).then((r) => drawLines(mini, r.lines, r.colors)).catch(() => {});
+  return li;
+}
+
+// Draws board lines into a mini preview, coloring tiles from a color grid.
+function drawLines(el, lines, colors) {
+  const palette = state?.palette || {};
+  el.textContent = '';
+  el.style.gridTemplateColumns = `repeat(${lines[0]?.length || 1}, 11px)`;
+  lines.forEach((line, r) => [...line].forEach((ch, c) => {
+    const s = document.createElement('span');
+    s.textContent = ch === ' ' ? '' : ch;
+    const color = palette[colors?.[r]?.[c]];
+    if (color) s.style.backgroundColor = color;
+    el.appendChild(s);
+  }));
+}
+
 function sideButtons(m, idx) {
   const side = document.createElement('div');
   side.className = 'side';
@@ -199,8 +236,10 @@ function move(i, d) {
 }
 async function showOne(m) {
   const seconds = m.hold || state.settings.defaultHold;
-  const body = m.picture?.length ? { picture: m.picture, seconds } : { text: m.text, align: m.align, seconds };
-  try { await api('POST', '/api/show', body); }
+  try {
+    if (m.feed) await api('POST', '/api/feed', { feed: m.feed, seconds });
+    else await api('POST', '/api/show', m.picture?.length ? { picture: m.picture, seconds } : { text: m.text, align: m.align, seconds });
+  }
   catch (e) { toast(e.message, true); }
 }
 
@@ -293,6 +332,91 @@ async function saveKey(key) {
 }
 $('ai-key-save').onclick = () => { const k = $('ai-key').value.trim(); if (k) saveKey(k); };
 $('ai-key-remove').onclick = () => saveKey('');
+
+// --- weather & stocks -----------------------------------------------------
+
+function fillFeeds(s) {
+  const f = $('feeds');
+  f.location.value = s.weather.location || '';
+  f.units.value = s.weather.units;
+  f.wxEvery.value = s.weather.everyMinutes;
+  f.wxSeconds.value = s.weather.seconds;
+  f.symbols.value = (s.stocks.symbols || []).join(' ');
+  f.stEvery.value = s.stocks.everyMinutes;
+  f.stSeconds.value = s.stocks.seconds;
+}
+
+const ago = (t) => {
+  if (!t || t.startsWith('0001')) return '';
+  const m = Math.round((Date.now() - new Date(t)) / 60000);
+  return m < 1 ? 'just now' : `${m} min ago`;
+};
+
+function renderFeedStatus(fs, settings) {
+  if (!fs) { $('feeds-card').hidden = true; return; }
+  const wx = fs.weather, stk = fs.stocks;
+  const pill = (el, text, cls) => { el.textContent = text; el.className = 'pill ' + cls; };
+  if (!settings.weather.location) pill($('wx-state'), 'Not set up', '');
+  else if (wx.error) pill($('wx-state'), 'Problem', 'bad');
+  else if (wx.summary) pill($('wx-state'), 'Working', 'ok');
+  else pill($('wx-state'), 'Loading…', '');
+  $('wx-status').textContent = wx.error ? wx.error
+    : wx.summary ? `${wx.place}: ${wx.summary} (updated ${ago(wx.updated)})` : '';
+
+  const keyed = stk.keySaved || stk.envKey;
+  if (!settings.stocks.symbols.length) pill($('st-state'), 'Not set up', '');
+  else if (!keyed) pill($('st-state'), 'Needs API key', 'bad');
+  else if (stk.error) pill($('st-state'), 'Problem', 'bad');
+  else if (stk.quotes?.length) pill($('st-state'), 'Working', 'ok');
+  else pill($('st-state'), 'Loading…', '');
+  const quotes = (stk.quotes || []).filter((q) => !q.error)
+    .map((q) => `${q.symbol} ${q.price.toFixed(2)} (${q.changePct >= 0 ? '+' : ''}${q.changePct.toFixed(1)}%)`).join(' · ');
+  $('st-status').textContent = [stk.error, quotes && `${quotes} (updated ${ago(stk.updated)})`].filter(Boolean).join(' · ');
+  $('st-key-remove').disabled = !stk.keySaved;
+  if (settings.stocks.symbols.length && !keyed) $('st-key-box').open = true;
+}
+
+$('save-feeds').onclick = async () => {
+  const f = $('feeds');
+  try {
+    const s = await api('PUT', '/api/settings', {
+      weather: { location: f.location.value.trim(), units: f.units.value, everyMinutes: Number(f.wxEvery.value) || 0, seconds: Number(f.wxSeconds.value) || 20 },
+      stocks: { symbols: f.symbols.value.split(/[\s,]+/).filter(Boolean), everyMinutes: Number(f.stEvery.value) || 0, seconds: Number(f.stSeconds.value) || 20 },
+    });
+    state.settings = s;
+    fillFeeds(s);
+    toast('Saved: fetching now');
+    setTimeout(refreshState, 2500);
+  } catch (e) { toast(e.message, true); }
+};
+
+function addFeed(feed) {
+  messages.push({ id: '', text: feed === 'weather' ? 'Weather' : 'Stocks', feed, hold: 0, enabled: true, align: 'center' });
+  setDirty(true);
+  renderMessages();
+  toast('Added: press Save playlist to keep it');
+}
+$('wx-add').onclick = () => addFeed('weather');
+$('st-add').onclick = () => addFeed('stocks');
+async function showFeed(feed, seconds) {
+  try { await api('POST', '/api/feed', { feed, seconds }); toast('Sent to board'); }
+  catch (e) { toast(e.message, true); }
+}
+$('wx-show').onclick = () => showFeed('weather', Number($('feeds').wxSeconds.value) || 20);
+$('st-show').onclick = () => showFeed('stocks', Number($('feeds').stSeconds.value) || 20);
+
+async function saveStocksKey(key) {
+  try {
+    const st = await api('PUT', '/api/stocks-key', { key });
+    $('st-key').value = '';
+    state.feeds.stocks = st;
+    renderFeedStatus(state.feeds, state.settings);
+    toast(key ? 'Finnhub key saved: fetching prices' : 'Saved key removed');
+    setTimeout(refreshState, 2500);
+  } catch (e) { toast(e.message, true); }
+}
+$('st-key-save').onclick = () => { const k = $('st-key').value.trim(); if (k) saveStocksKey(k); };
+$('st-key-remove').onclick = () => saveStocksKey('');
 
 // --- settings -------------------------------------------------------------
 
@@ -400,6 +524,8 @@ async function load() {
   fillIMessage(state.settings.imessage);
   renderIMessageStatus(state.imessage, state.settings);
   renderAIStatus(state.ai);
+  fillFeeds(state.settings);
+  renderFeedStatus(state.feeds, state.settings);
   if (!dirty) { messages = state.messages; renderMessages(); }
   renderClients(state.clients);
 }
@@ -411,11 +537,14 @@ function debounce(f, ms) {
 
 window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 load().catch((e) => toast(e.message, true));
-setInterval(async () => {
+async function refreshState() {
   try {
     const st = await api('GET', '/api/state');
     renderClients(st.clients);
     state.imessage = st.imessage;
     renderIMessageStatus(st.imessage, state.settings);
+    state.feeds = st.feeds;
+    renderFeedStatus(st.feeds, state.settings);
   } catch { /* offline */ }
-}, 3000);
+}
+setInterval(refreshState, 3000);

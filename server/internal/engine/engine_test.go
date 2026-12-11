@@ -190,3 +190,31 @@ func TestPictures(t *testing.T) {
 		t.Fatalf("%+v", ev)
 	}
 }
+
+type stubFeeds struct{ calls int }
+
+func (s *stubFeeds) Render(feed string, cols, rows int) ([]string, []string) {
+	s.calls++
+	grid := board.Layout(feed[:3], cols, rows, board.AlignCenter).Lines
+	colors := board.Blank(cols, rows)
+	colors[0] = "G" + colors[0][1:]
+	return grid, colors
+}
+
+func TestFeeds(t *testing.T) {
+	e, rec, st := newTestEngine(t, "one")
+	f := &stubFeeds{}
+	e.Feeds = f
+	d := st.Snapshot()
+	d.Messages = []store.Message{{Text: "Weather", Enabled: true, Feed: "weather"}}
+	st.SetMessages(d.Messages)
+	e.Start()
+	ev := rec.shows()[len(rec.shows())-1]
+	if lastTo(rec) != "WEA" || ev.ToColors[0][0] != 'G' || f.calls != 1 || ev.MessageID == "" {
+		t.Fatalf("%+v", ev)
+	}
+	e.ShowFeed("stocks", 0)
+	if lastTo(rec) != "STO" || !e.CurrentStatus().Override {
+		t.Fatal(lastTo(rec))
+	}
+}

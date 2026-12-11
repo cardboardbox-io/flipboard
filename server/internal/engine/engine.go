@@ -59,8 +59,19 @@ type StatusEvent struct {
 	Status
 }
 
+// FeedRenderer draws live data (weather, stocks) for playlist messages
+// with a Feed. It is called with the engine's lock held, so it must not call
+// back into the engine, and should not block on the network.
+type FeedRenderer interface {
+	Render(feed string, cols, rows int) (grid, colors []string)
+}
+
 // Engine is safe for concurrent use.
 type Engine struct {
+	// Feeds renders feed messages; set it before Start. If nil, feed
+	// messages show their text.
+	Feeds FeedRenderer
+
 	store    *store.Store
 	emit     func(any)
 	idleText string
@@ -165,6 +176,19 @@ func (e *Engine) ShowPicture(rows []string, hold time.Duration) {
 	set := e.store.Snapshot().Settings
 	e.override = true
 	e.showGridLocked(board.Blank(set.Cols, set.Rows), board.FitPicture(rows, set.Cols, set.Rows), "", hold)
+}
+
+// ShowFeed interrupts the playlist with a live feed for hold, then resumes.
+func (e *Engine) ShowFeed(feed string, hold time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Feeds == nil {
+		return
+	}
+	set := e.store.Snapshot().Settings
+	grid, colors := e.Feeds.Render(feed, set.Cols, set.Rows)
+	e.override = true
+	e.showGridLocked(grid, colors, "", hold)
 }
 
 // Reload reacts to settings or playlist edits: if what is on screen is no
@@ -295,6 +319,11 @@ func (e *Engine) showMessageLocked(d store.Data, i int) {
 	e.history = append(e.history, m.ID)
 	if len(e.history) > 100 {
 		e.history = e.history[len(e.history)-100:]
+	}
+	if m.Feed != "" && e.Feeds != nil {
+		grid, colors := e.Feeds.Render(m.Feed, d.Settings.Cols, d.Settings.Rows)
+		e.showGridLocked(grid, colors, m.ID, time.Duration(hold)*time.Second)
+		return
 	}
 	if len(m.Picture) > 0 {
 		e.showGridLocked(board.Blank(d.Settings.Cols, d.Settings.Rows), board.FitPicture(m.Picture, d.Settings.Cols, d.Settings.Rows), m.ID, time.Duration(hold)*time.Second)
@@ -436,7 +465,7 @@ func (e *Engine) cancelTimerLocked() {
 }
 
 func msgKey(m store.Message) string {
-	return m.Text + "\x00" + string(m.Align) + "\x00" + strings.Join(m.Picture, "/")
+	return m.Text + "\x00" + string(m.Align) + "\x00" + strings.Join(m.Picture, "/") + "\x00" + m.Feed
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }

@@ -82,9 +82,51 @@ The status pill says *Watching Messages* when it's working. If it says *Needs
 setup*, the message underneath explains why; usually Full Disk Access is missing.
 
 A text that is exactly `next`, `prev`, `pause` or `resume` (after the prefix)
-controls the playlist instead of being shown. A text starting with `draw `
+controls the playlist instead of being shown, and `weather` or `stocks` shows
+those feeds. A text starting with `draw `
 (e.g. `draw a jack-o'-lantern`) paints a picture (see below) once Claude has
 drawn it, usually within a minute. Photos, tapbacks and your own replies are ignored.
+
+## Weather and stock prices
+
+The **Weather & stocks** card on the admin page sets up two live feeds:
+
+```
+      OAKLAND                  AAPL      227.48 +1.2%    (change in green
+ 62F PARTLY CLOUDY             MSFT      415.10 -0.4%     or red tiles)
+ HIGH 66F LOW 52F              NVDA      138.25 +3.0%
+WIND 9 MPH HUM 68%
+```
+
+There are two ways to show them, and you can use both:
+
+- **In the playlist**: *+ Add weather to playlist* / *+ Add stocks to playlist*
+  adds a live item that shows the latest data whenever its turn comes up.
+- **Every N minutes**: *Also show every (min)* interrupts the playlist on that
+  schedule for *For (s)* seconds, then carries on. It never covers a "show
+  now" message or an iMessage that is still up.
+
+**Show … now** buttons, the `POST /api/feed` endpoint and the iMessage texts
+`weather` and `stocks` show them on demand.
+
+**Weather** comes from [Open-Meteo](https://open-meteo.com): no account or key.
+Enter a location as `City, State`, `City, Country` or `latitude, longitude`, and
+pick °F/mph or °C/km/h. It's refreshed every 10 minutes. Open-Meteo's free API is
+for non-commercial use, which a home board is.
+
+**Stock prices** come from [Finnhub](https://finnhub.io), which needs a free API
+key: sign up at finnhub.io, copy the key from the dashboard, and paste it into
+*Finnhub API key* (or set `FINNHUB_API_KEY` for the service). The key is saved to
+`finnhub-key` in the data folder (mode 600), sent only in a request header, and
+never shown again. Enter tickers like `AAPL MSFT NVDA` (up to 20). Prices are
+refreshed every 5 minutes, which is one request per ticker, well inside the free
+tier's 60 a minute. The change is against the previous close. If there are more
+tickers than board rows, each showing pages to the next few. The free tier
+covers US stocks; indexes such as `^GSPC` aren't included, so use an ETF like
+`SPY` instead.
+
+Data is fetched in the background, so the board never waits on the network.
+If a fetch fails, the last good data stays up and the admin page shows the error.
 
 ## Draw pictures
 
@@ -133,6 +175,7 @@ basic auth (any username). Displays never need it.
   Live tokens: `{TIME}`, `{TIME24}`, `{DATE}`, `{DAY}`, `{YEAR}`.
 - **Settings**: server name (what the TVs show), board size (default 22×5), default hold
   time, shuffle, and the scramble and accent color palettes.
+- **Weather & stocks**: live feeds in the playlist and/or every N minutes (see above).
 - **Draw a picture**: describe it, and Claude paints it in colored flaps (see above).
 - **iMessage**: let chosen people text the board (see below).
 - **Connected displays**, with network latency.
@@ -161,12 +204,16 @@ curl -X POST .../api/preview   -d '{"text":"HELLO WORLD"}'                      
 curl -X POST .../api/picture   -d '{"description":"a red heart"}'                  # draw (returns {"title","rows"}; not shown)
 curl -X POST .../api/show      -d '{"picture":["..RR..",".RRRR."],"seconds":60}'  # show a picture
 curl -X PUT  .../api/ai-key    -d '{"key":"sk-ant-..."}'                           # save the API key ("" removes it)
+curl -X POST .../api/feed      -d '{"feed":"weather","seconds":30}'                # show weather (or "stocks") now
+curl -X PUT  .../api/stocks-key -d '{"key":"..."}'                                 # save the Finnhub key ("" removes it)
+curl -X PUT  .../api/settings  -d '{"weather":{"location":"Oakland, CA","everyMinutes":30},"stocks":{"symbols":["AAPL","MSFT"]}}'
 ```
 
 Picture rows use one character per tile: `R` red, `O` orange, `Y` yellow,
 `G` green, `T` teal, `B` blue, `N` navy, `V` violet, `P` pink, `W` white,
 `K` brown, `A` gray, `.` empty. Playlist messages accept the same
-`"picture"` field. Smaller pictures are centered on the board.
+`"picture"` field. Smaller pictures are centered on the board. A playlist message
+with `"feed":"weather"` or `"feed":"stocks"` shows that live feed.
 
 ## How sync works
 
